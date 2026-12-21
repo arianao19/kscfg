@@ -1,0 +1,5 @@
+model=Advantage 360
+kbd_fw_r=1.0.69
+profile=1
+status=2
+lock=OFF

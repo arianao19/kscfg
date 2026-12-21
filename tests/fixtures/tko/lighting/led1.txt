@@ -1,0 +1,2 @@
+[wave]>[spd5][dirleft]
+fn [mono]>[0][0][255]

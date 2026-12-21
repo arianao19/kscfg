@@ -1,0 +1,14 @@
+<base>
+[caps]>[lctr]
+[a]>[a][t&h200][lctr]
+[q]>[q]
+*[z]>[z]
+{hk4}>{h}{i}{s5}
+<keypad>
+[u]>[kp7]
+<function1>
+[eql]>[f1]
+<function2>
+[hyph]>[f12]
+<function3>
+[spc]>[lshf]

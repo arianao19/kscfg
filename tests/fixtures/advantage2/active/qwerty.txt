@@ -1,0 +1,4 @@
+[a]>[b]
+[kp-1]>[kp1]
+{hk4}>{h}{i}
+[caps]>[caps][t&h200][lctr]

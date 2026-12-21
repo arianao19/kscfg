@@ -1,0 +1,33 @@
+# build outputs
+/build/
+/dist/
+/tmp/
+*.o
+*.a
+*.lo
+*.la
+*.d
+*.dSYM/
+*.app/
+*.exe
+*.dll
+*.dylib
+*.so
+
+# toolchain / SDK payloads and fetched deps (never commit)
+/third_party/
+/vendor/
+*.sdk/
+*.tar.gz
+*.tar.xz
+*.zip
+*.dmg
+*.pkg
+
+# editor / OS noise
+.DS_Store
+*.swp
+*~
+
+# upstream reference clone (kept local only)
+/SmartSetApps/

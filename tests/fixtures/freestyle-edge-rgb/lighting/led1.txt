@@ -1,0 +1,2 @@
+[mono]>[255][0][0]
+fn [spectrum]>[spd5]

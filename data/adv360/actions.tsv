@@ -1,0 +1,285 @@
+# Derived from MileniumTick/advantage360-manager (MIT) tokens.rs, itself transcribed from
+# Advantage360 SmartSet Direct Programming Action Tokens v3-31-23 (Kinesis).
+# columns: token	hid_usage	page	group	description
+a	4	Keyboard	Letters	keyboard a and A
+b	5	Keyboard	Letters	keyboard b and B
+c	6	Keyboard	Letters	keyboard c and C
+d	7	Keyboard	Letters	keyboard d and D
+e	8	Keyboard	Letters	keyboard e and E
+f	9	Keyboard	Letters	keyboard f and F
+g	0A	Keyboard	Letters	keyboard g and G
+h	0B	Keyboard	Letters	keyboard h and H
+i	0C	Keyboard	Letters	keyboard i and I
+j	0D	Keyboard	Letters	keyboard j and J
+k	0E	Keyboard	Letters	keyboard k and K
+l	0F	Keyboard	Letters	keyboard l and L
+m	10	Keyboard	Letters	keyboard m and M
+n	11	Keyboard	Letters	keyboard n and N
+o	12	Keyboard	Letters	keyboard o and O
+p	13	Keyboard	Letters	keyboard p and P
+q	14	Keyboard	Letters	keyboard q and Q
+r	15	Keyboard	Letters	keyboard r and R
+s	16	Keyboard	Letters	keyboard s and S
+t	17	Keyboard	Letters	keyboard t and T
+u	18	Keyboard	Letters	keyboard u and U
+v	19	Keyboard	Letters	keyboard v and V
+w	1A	Keyboard	Letters	keyboard w and W
+x	1B	Keyboard	Letters	keyboard x and X
+y	1C	Keyboard	Letters	keyboard y and Y
+z	1D	Keyboard	Letters	keyboard z and Z
+1	1E	Keyboard	Digits	keyboard 1 and !
+2	1F	Keyboard	Digits	keyboard 2 and @
+3	20	Keyboard	Digits	keyboard 3 and #
+4	21	Keyboard	Digits	keyboard 4 and $
+5	22	Keyboard	Digits	keyboard 5 and %
+6	23	Keyboard	Digits	keyboard 6 and ^
+7	24	Keyboard	Digits	keyboard 7 and &
+8	25	Keyboard	Digits	keyboard 8 and *
+9	26	Keyboard	Digits	keyboard 9 and (
+0	27	Keyboard	Digits	keyboard 0 and )
+ent	28	Keyboard	Editing	keyboard Return
+esc	29	Keyboard	Editing	keyboard ESCAPE
+bspc	2A	Keyboard	Editing	keyboard DELETE (Backspace)
+tab	2B	Keyboard	Editing	keyboard Tab
+spc	2C	Keyboard	Editing	keyboard Spacebar
+caps	39	Keyboard	Editing	keyboard Caps Lock
+ins	49	Keyboard	Editing	keyboard Insert
+del	4C	Keyboard	Editing	keyboard Delete
+prnt	46	Keyboard	Editing	keyboard Print Screen
+sclk	47	Keyboard	Editing	keyboard Scroll Lock
+paus	48	Keyboard	Editing	keyboard Pause
+app	65	Keyboard	Editing	keyboard Application (menu)
+powr	66	Keyboard	Editing	keyboard Power
+hyph	2D	Keyboard	Punctuation	keyboard - and _
+eql	2E	Keyboard	Punctuation	keyboard = and +
+obrk	2F	Keyboard	Punctuation	keyboard [ and {
+cbrk	30	Keyboard	Punctuation	keyboard ] and }
+bsls	31	Keyboard	Punctuation	keyboard \ and |
+int#	32	Keyboard	Punctuation	keyboard non-US # and ~
+scol	33	Keyboard	Punctuation	keyboard ; and :
+apos	34	Keyboard	Punctuation	keyboard ' and "
+grav	35	Keyboard	Punctuation	keyboard Grave Accent and Tilde
+comm	36	Keyboard	Punctuation	keyboard , and <
+perd	37	Keyboard	Punctuation	keyboard . and >
+fsls	38	Keyboard	Punctuation	keyboard / and ?
+home	4A	Keyboard	Navigation	keyboard Home
+pgup	4B	Keyboard	Navigation	keyboard Page Up
+end	4D	Keyboard	Navigation	keyboard End
+pgdn	4E	Keyboard	Navigation	keyboard Page Down
+rght	4F	Keyboard	Navigation	keyboard Right Arrow
+left	50	Keyboard	Navigation	keyboard Left Arrow
+down	51	Keyboard	Navigation	keyboard Down Arrow
+up	52	Keyboard	Navigation	keyboard Up Arrow
+f1	3A	Keyboard	FunctionKeys	keyboard F1
+f2	3B	Keyboard	FunctionKeys	keyboard F2
+f3	3C	Keyboard	FunctionKeys	keyboard F3
+f4	3D	Keyboard	FunctionKeys	keyboard F4
+f5	3E	Keyboard	FunctionKeys	keyboard F5
+f6	3F	Keyboard	FunctionKeys	keyboard F6
+f7	40	Keyboard	FunctionKeys	keyboard F7
+f8	41	Keyboard	FunctionKeys	keyboard F8
+f9	42	Keyboard	FunctionKeys	keyboard F9
+f10	43	Keyboard	FunctionKeys	keyboard F10
+f11	44	Keyboard	FunctionKeys	keyboard F11
+f12	45	Keyboard	FunctionKeys	keyboard F12
+f13	68	Keyboard	FunctionKeys	keyboard F13
+f14	69	Keyboard	FunctionKeys	keyboard F14
+f15	6A	Keyboard	FunctionKeys	keyboard F15
+f16	6B	Keyboard	FunctionKeys	keyboard F16
+f17	6C	Keyboard	FunctionKeys	keyboard F17
+f18	6D	Keyboard	FunctionKeys	keyboard F18
+f19	6E	Keyboard	FunctionKeys	keyboard F19
+f20	6F	Keyboard	FunctionKeys	keyboard F20
+f21	70	Keyboard	FunctionKeys	keyboard F21
+f22	71	Keyboard	FunctionKeys	keyboard F22
+f23	72	Keyboard	FunctionKeys	keyboard F23
+f24	73	Keyboard	FunctionKeys	keyboard F24
+nmlk	53	Keyboard	Keypad	keypad Num Lock and Clear
+kp/	54	Keyboard	Keypad	keypad /
+kp*	55	Keyboard	Keypad	keypad *
+kp-	56	Keyboard	Keypad	keypad -
+kp+	57	Keyboard	Keypad	keypad +
+kpen	58	Keyboard	Keypad	keypad Enter
+kp1	59	Keyboard	Keypad	keypad 1 and End
+kp2	5A	Keyboard	Keypad	keypad 2 and Down Arrow
+kp3	5B	Keyboard	Keypad	keypad 3 and Page Down
+kp4	5C	Keyboard	Keypad	keypad 4 and Left Arrow
+kp5	5D	Keyboard	Keypad	keypad 5
+kp6	5E	Keyboard	Keypad	keypad 6 and Right Arrow
+kp7	5F	Keyboard	Keypad	keypad 7 and Home
+kp8	60	Keyboard	Keypad	keypad 8 and Up Arrow
+kp9	61	Keyboard	Keypad	keypad 9 and Page Up
+kp0	62	Keyboard	Keypad	keypad 0 and Insert
+kp.	63	Keyboard	Keypad	keypad . and Delete
+kp=	67	Keyboard	Keypad	keypad =
+int\	64	Keyboard	International	keyboard Non-US \ and |
+kh85	85	Keyboard	Keypad	Keypad Comma
+kh86	86	Keyboard	Keypad	Keypad Equal Sign
+khB0	B0	Keyboard	Keypad	keypad 00
+khB1	B1	Keyboard	Keypad	keypad 000
+khB2	B2	Keyboard	Keypad	Thousands Separator
+khB3	B3	Keyboard	Keypad	Decimal Separator
+khB4	B4	Keyboard	Keypad	Currency Unit
+khB5	B5	Keyboard	Keypad	Currency Sub-unit
+khB6	B6	Keyboard	Keypad	keypad (
+khB7	B7	Keyboard	Keypad	keypad )
+khB8	B8	Keyboard	Keypad	keypad {
+khB9	B9	Keyboard	Keypad	keypad }
+khBA	BA	Keyboard	Keypad	keypad Tab
+khBB	BB	Keyboard	Keypad	keypad Backspace
+khBC	BC	Keyboard	Keypad	keypad A
+khBD	BD	Keyboard	Keypad	keypad B
+khBE	BE	Keyboard	Keypad	keypad C
+khBF	BF	Keyboard	Keypad	keypad D
+khC0	C0	Keyboard	Keypad	keypad E
+khC1	C1	Keyboard	Keypad	keypad F
+khC2	C2	Keyboard	Keypad	keypad XOR
+khC3	C3	Keyboard	Keypad	keypad ^
+khC4	C4	Keyboard	Keypad	keypad %
+khC5	C5	Keyboard	Keypad	keypad <
+khC6	C6	Keyboard	Keypad	keypad >
+khC7	C7	Keyboard	Keypad	keypad &
+khC8	C8	Keyboard	Keypad	keypad &&
+khC9	C9	Keyboard	Keypad	keypad |
+khCA	CA	Keyboard	Keypad	keypad ||
+khCB	CB	Keyboard	Keypad	keypad :
+khCC	CC	Keyboard	Keypad	keypad #
+khCD	CD	Keyboard	Keypad	keypad Space
+khCE	CE	Keyboard	Keypad	keypad @
+khCF	CF	Keyboard	Keypad	keypad !
+khD0	D0	Keyboard	Keypad	keypad Memory Store
+khD1	D1	Keyboard	Keypad	keypad Memory Recall
+khD2	D2	Keyboard	Keypad	keypad Memory Clear
+khD3	D3	Keyboard	Keypad	keypad Memory Add
+khD4	D4	Keyboard	Keypad	keypad Memory Subtract
+khD5	D5	Keyboard	Keypad	keypad Memory Multiply
+khD6	D6	Keyboard	Keypad	keypad Memory Divide
+khD7	D7	Keyboard	Keypad	keypad +/-
+khD8	D8	Keyboard	Keypad	keypad Clear
+khD9	D9	Keyboard	Keypad	keypad Clear Entry
+khDA	DA	Keyboard	Keypad	keypad Binary
+khDB	DB	Keyboard	Keypad	keypad Octal
+khDC	DC	Keyboard	Keypad	keypad Decimal
+khDD	DD	Keyboard	Keypad	keypad Hexadecimal
+lctr	E0	Keyboard	Modifiers	left control
+lshf	E1	Keyboard	Modifiers	left shift
+lalt	E2	Keyboard	Modifiers	left alt
+lwin	E3	Keyboard	Modifiers	left GUI (Windows / Command)
+rctr	E4	Keyboard	Modifiers	right control
+rshf	E5	Keyboard	Modifiers	right shift
+ralt	E6	Keyboard	Modifiers	right alt
+rwin	E7	Keyboard	Modifiers	right GUI (Windows / Command)
+kh74	74	Keyboard	Internal	keyboard Execute
+kh75	75	Keyboard	Internal	keyboard Help
+kh76	76	Keyboard	Internal	keyboard Menu
+kh77	77	Keyboard	Internal	keyboard Select
+kh78	78	Keyboard	Internal	keyboard Stop
+kh79	79	Keyboard	Internal	keyboard Again
+kh7A	7A	Keyboard	Internal	keyboard Undo
+kh7B	7B	Keyboard	Internal	keyboard Cut
+kh7C	7C	Keyboard	Internal	keyboard Copy
+kh7D	7D	Keyboard	Internal	keyboard Paste
+kh7E	7E	Keyboard	Internal	keyboard Find
+kh7F	7F	Keyboard	Internal	keyboard Mute
+kh80	80	Keyboard	Internal	keyboard Volume Up
+kh81	81	Keyboard	Internal	keyboard Volume Down
+kh82	82	Keyboard	Internal	keyboard Locking Caps
+kh83	83	Keyboard	Internal	keyboard Locking Num
+kh84	84	Keyboard	Internal	keyboard Locking
+int1	87	Keyboard	International	keyboard International1
+int2	88	Keyboard	International	keyboard International2
+int3	89	Keyboard	International	keyboard International3
+int4	8A	Keyboard	International	keyboard International4
+int5	8B	Keyboard	International	keyboard International5
+int6	8C	Keyboard	International	keyboard International6
+int7	8D	Keyboard	International	keyboard International7
+int8	8E	Keyboard	International	keyboard International8
+int9	8F	Keyboard	International	keyboard International9
+lng1	90	Keyboard	International	keyboard LANG1
+lng2	91	Keyboard	International	keyboard LANG2
+lng3	92	Keyboard	International	keyboard LANG3
+lng4	93	Keyboard	International	keyboard LANG4
+lng5	94	Keyboard	International	keyboard LANG5
+lng6	95	Keyboard	International	keyboard LANG6
+lng7	96	Keyboard	International	keyboard LANG7
+lng8	97	Keyboard	International	keyboard LANG8
+lng9	98	Keyboard	International	keyboard LANG9
+kh99	99	Keyboard	Internal	keyboard Alternate Erase
+kh9A	9A	Keyboard	Internal	keyboard SysReq/Attention
+kh9B	9B	Keyboard	Internal	keyboard Cancel
+kh9C	9C	Keyboard	Internal	keyboard Clear
+kh9D	9D	Keyboard	Internal	keyboard Prior
+kh9E	9E	Keyboard	Internal	keyboard Return
+kh9F	9F	Keyboard	Internal	keyboard Separator
+khA0	A0	Keyboard	Internal	keyboard Out
+khA1	A1	Keyboard	Internal	keyboard Oper
+khA2	A2	Keyboard	Internal	keyboard Clear/Again
+khA3	A3	Keyboard	Internal	keyboard CrSel/Props
+khA4	A4	Keyboard	Internal	keyboard ExSel
+next	B5	Consumer	Consumer	scan next track
+prev	B6	Consumer	Consumer	scan previous track
+play	B0	Consumer	Consumer	play
+stop	B7	Consumer	Consumer	stop
+mute	E2	Consumer	Consumer	mute
+vol+	E9	Consumer	Consumer	volume up
+vol-	EA	Consumer	Consumer	volume down
+fwrd	B3	Consumer	Consumer	forward
+rewd	B4	Consumer	Consumer	rewind
+cpau	B1	Consumer	Consumer	pause
+ejct	B8	Consumer	Consumer	eject
+plpa	CD	Consumer	Consumer	play/pause
+recr	B2	Consumer	Consumer	record
+ranp	B9	Consumer	Consumer	random play
+plsk	CE	Consumer	Consumer	play/skip
+calc	192	Consumer	Consumer	calculator
+mmut	E2	Consumer	Consumer	microphone mute
+lmou	-	Kinesis	Mouse	mouse button left click
+rmou	-	Kinesis	Mouse	mouse button right click
+mmou	-	Kinesis	Mouse	mouse button middle click
+4mou	-	Kinesis	Mouse	mouse button 4 click
+5mou	-	Kinesis	Mouse	mouse button 5 click
+sumo	-	Kinesis	Mouse	mouse scroll up
+sdmo	-	Kinesis	Mouse	mouse scroll down
+moul	-	Kinesis	Mouse	mouse move left
+mour	-	Kinesis	Mouse	mouse move right
+mouu	-	Kinesis	Mouse	mouse move up
+moud	-	Kinesis	Mouse	mouse move down
+null	-	Kinesis	Special	no action
+ss	-	Kinesis	Special	SmartSet (the non-programmable gear key)
+mstp	-	Kinesis	Special	stop macro playback
+hypr	-	Kinesis	Special	hyper (Ctrl+Alt+Shift+Win chord)
+meh	-	Kinesis	Special	meh (Ctrl+Alt+Shift chord)
+ledt	-	Kinesis	Led	LED toggle on/off
+led+	-	Kinesis	Led	LED brightness up
+led-	-	Kinesis	Led	LED brightness down
+Defs	-	Kinesis	Layer	Default layer shift
+Deft	-	Kinesis	Layer	Default layer toggle
+keys	-	Kinesis	Layer	keypad layer shift
+keyt	-	Kinesis	Layer	keypad layer toggle
+fn1s	-	Kinesis	Layer	Fn1 layer shift
+fn1t	-	Kinesis	Layer	Fn1 layer toggle
+fn2s	-	Kinesis	Layer	Fn2 layer shift
+fn2t	-	Kinesis	Layer	Fn2 layer toggle
+fn3s	-	Kinesis	Layer	Fn3 layer shift
+fn3t	-	Kinesis	Layer	Fn3 layer toggle
+pro0	-	Kinesis	Profile	load profile 0
+pro1	-	Kinesis	Profile	load profile 1
+pro2	-	Kinesis	Profile	load profile 2
+pro3	-	Kinesis	Profile	load profile 3
+pro4	-	Kinesis	Profile	load profile 4
+pro5	-	Kinesis	Profile	load profile 5
+pro6	-	Kinesis	Profile	load profile 6
+pro7	-	Kinesis	Profile	load profile 7
+pro8	-	Kinesis	Profile	load profile 8
+pro9	-	Kinesis	Profile	load profile 9
+caws	-	Kinesis	Modifiers	control + alt + win + shift
+xaws	-	Kinesis	Modifiers	control + alt + win
+cxws	-	Kinesis	Modifiers	control + win + shift
+caxs	-	Kinesis	Modifiers	control + alt + shift
+cawx	-	Kinesis	Modifiers	alt + win + shift
+caxx	-	Kinesis	Modifiers	control + alt
+cxwx	-	Kinesis	Modifiers	control + win
+cxxs	-	Kinesis	Modifiers	control + shift
+xawx	-	Kinesis	Modifiers	alt + win
+xaxs	-	Kinesis	Modifiers	alt + shift
+xxws	-	Kinesis	Modifiers	win + shift

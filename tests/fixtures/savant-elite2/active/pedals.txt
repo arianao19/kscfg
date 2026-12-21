@@ -1,0 +1,3 @@
+[lpedal]>[a]
+{mpedal}>{h}{i}
+[jack1]>[lctr]

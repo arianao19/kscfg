@@ -1,0 +1,81 @@
+# Derived from MileniumTick/advantage360-manager (MIT) positions.rs, itself transcribed from
+# Advantage360 SmartSet Direct Programming Guide v8-8-25 Appendix A and KB360 manual (profile 0).
+# columns: token	map_label	keycap	half	block	x	y	w	h	programmable
+eql	EQL	=	Left	Main	0	0	1	1	true
+1	1	1	Left	Main	1	0	1	1	true
+2	2	2	Left	Main	2	0	1	1	true
+3	3	3	Left	Main	3	0	1	1	true
+4	4	4	Left	Main	4	0	1	1	true
+5	5	5	Left	Main	5	0	1	1	true
+kp	KP	Kp Toggle	Left	Main	6	0	1	1	true
+tab	TAB	Tab	Left	Main	0	1	1	1	true
+q	Q	Q	Left	Main	1	1	1	1	true
+w	W	W	Left	Main	2	1	1	1	true
+e	E	E	Left	Main	3	1	1	1	true
+r	R	R	Left	Main	4	1	1	1	true
+t	T	T	Left	Main	5	1	1	1	true
+hk1	HK1	1 (circled)	Left	Main	6	1	1	1	true
+esc	ESC	Esc	Left	Main	0	2	1	1	true
+a	A	A	Left	Main	1	2	1	1	true
+s	S	S	Left	Main	2	2	1	1	true
+d	D	D	Left	Main	3	2	1	1	true
+f	F	F	Left	Main	4	2	1	1	true
+g	G	G	Left	Main	5	2	1	1	true
+hk2	HK2	2 (circled)	Left	Main	6	2	1	1	true
+lshf	LSHF	Shift	Left	Main	0	3	1	1	true
+z	Z	Z	Left	Main	1	3	1	1	true
+x	X	X	Left	Main	2	3	1	1	true
+c	C	C	Left	Main	3	3	1	1	true
+v	V	V	Left	Main	4	3	1	1	true
+b	B	B	Left	Main	5	3	1	1	true
+lfn	LFN	Fn Shift	Left	Main	0	4	1	1	true
+grav	GRAV	` ~	Left	Main	1	4	1	1	true
+caps	CAPS	Caps Lock	Left	Main	2	4	1	1	true
+left	LEFT	\u{2190}	Left	Main	3	4	1	1	true
+rght	RGHT	\u{2192}	Left	Main	4	4	1	1	true
+lctr	LCTR	Ctrl	Left	Thumb	1	0	1	1	true
+lalt	LALT	Alt	Left	Thumb	2	0	1	1	true
+bspc	BSPC	Backspace	Left	Thumb	0	1	1	2	true
+del	DEL	Delete	Left	Thumb	1	1	1	2	true
+home	HOME	Home	Left	Thumb	2	1	1	1	true
+end	END	End	Left	Thumb	2	2	1	1	true
+ss	(unlabelled)	(gear icon)	Right	Main	0	0	1	1	false
+6	6	6	Right	Main	1	0	1	1	true
+7	7	7	Right	Main	2	0	1	1	true
+8	8	8	Right	Main	3	0	1	1	true
+9	9	9	Right	Main	4	0	1	1	true
+0	0	0	Right	Main	5	0	1	1	true
+hyph	HYPH	- _	Right	Main	6	0	1	1	true
+hk3	HK3	3 (circled)	Right	Main	0	1	1	1	true
+y	Y	Y	Right	Main	1	1	1	1	true
+u	U	U	Right	Main	2	1	1	1	true
+i	I	I	Right	Main	3	1	1	1	true
+o	O	O	Right	Main	4	1	1	1	true
+p	P	P	Right	Main	5	1	1	1	true
+bsls	BSLS	\ |	Right	Main	6	1	1	1	true
+hk4	HK4	4 (circled)	Right	Main	0	2	1	1	true
+h	H	H	Right	Main	1	2	1	1	true
+j	J	J	Right	Main	2	2	1	1	true
+k	K	K	Right	Main	3	2	1	1	true
+l	L	L	Right	Main	4	2	1	1	true
+scol	SCOL	; :	Right	Main	5	2	1	1	true
+apos	APOS	' "	Right	Main	6	2	1	1	true
+n	N	N	Right	Main	1	3	1	1	true
+m	M	M	Right	Main	2	3	1	1	true
+comm	COMM	, <	Right	Main	3	3	1	1	true
+perd	PERD	. >	Right	Main	4	3	1	1	true
+fsls	FSLS	/ ?	Right	Main	5	3	1	1	true
+rshf	RSHF	Shift	Right	Main	6	3	1	1	true
+up	UP	\u{2191}	Right	Main	2	4	1	1	true
+down	DOWN	\u{2193}	Right	Main	3	4	1	1	true
+obrk	OBRK	[ {	Right	Main	4	4	1	1	true
+cbrk	CBRK	] }	Right	Main	5	4	1	1	true
+rfn	RFN	Fn Shift	Right	Main	6	4	1	1	true
+rwin	RWIN	Win	Right	Thumb	0	0	1	1	true
+rctr	RCTR	Ctrl	Right	Thumb	1	0	1	1	true
+pgup	PGUP	Page Up	Right	Thumb	0	1	1	1	true
+ent	ENT	Enter	Right	Thumb	1	1	1	2	true
+spc	SPC	Space	Right	Thumb	2	1	1	2	true
+pgdn	PGDN	Page Down	Right	Thumb	0	2	1	1	true
+# Foot pedal port: official DPG v8-8-25 Appendix A and SmartSetApps (u_const.pas:1910) use pedl only.
+pedl	PEDL	Pedal	Pedal	PedalBlock	0	0	1	1	true
