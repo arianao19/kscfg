@@ -51,3 +51,28 @@ TEST(catalog_case_insensitive_helpers) {
     CHECK_EQ_STR(ascii_trim(" \t x \r\n"), "x");
     CHECK_EQ_STR(ascii_trim("   "), "");
 }
+
+TEST(shared_input_parsers_used_by_cli_gui_tui) {
+    std::vector<std::string> t;
+    CHECK(split_tokens("{-lalt},left, +lalt {x1}", &t));
+    CHECK_EQ_INT(static_cast<int>(t.size()), 4);
+    CHECK_EQ_STR(t[0], "-lalt");
+    CHECK_EQ_STR(t[3], "x1");
+    CHECK(split_tokens("h,{ },i", &t));
+    CHECK_EQ_STR(t[1], " ");
+    CHECK(!split_tokens(" , ", &t));
+    CHECK(!split_tokens("a,{},b", &t));
+    int r = 0, g = 0, b = 0;
+    CHECK(parse_rgb(" 255, 0 ,128", &r, &g, &b));
+    CHECK_EQ_INT(g, 0);
+    CHECK_EQ_INT(b, 128);
+    CHECK(!parse_rgb("256,0,0", &r, &g, &b));
+    CHECK(!parse_rgb("1,2", &r, &g, &b));
+    CHECK(!parse_rgb("1,2,3,4", &r, &g, &b));
+    int v = 0;
+    CHECK(parse_uint("250", &v));
+    CHECK_EQ_INT(v, 250);
+    CHECK(!parse_uint("-1", &v));
+    CHECK(!parse_uint("", &v));
+    CHECK(!parse_uint("99999999", &v));
+}

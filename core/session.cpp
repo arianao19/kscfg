@@ -38,10 +38,6 @@ Error EditSession::redo() {
     return Error();
 }
 
-bool EditSession::has_conflict(const std::string &disk_bytes) const {
-    return dirty() && disk_bytes != base_;
-}
-
 int EditSession::changed_line_count() const {
     return kinesis::changed_line_count(base_, current_);
 }

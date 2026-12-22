@@ -45,7 +45,6 @@ public:
     std::string model() const { return settings_.model(); }
 
     Error load_profile(int profile);
-    bool profile_loaded(int profile) const;
     const Adv360Layout &layout(int profile) const;
     const Adv360LedFile &led(int profile) const;
     bool layout_exists(int profile) const;
@@ -69,8 +68,6 @@ public:
     Error patch_setting(const std::string &key, const std::string &value);
     Error undo_layout(int profile);
     Error redo_layout(int profile);
-    Error undo_led(int profile);
-    Error redo_led(int profile);
     Error apply_preset(int profile, const std::string &preset_id);
     Error reload_profile(int profile);
     Error reload_settings();

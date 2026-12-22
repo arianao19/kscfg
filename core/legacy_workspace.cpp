@@ -14,13 +14,6 @@ namespace {
 
 const int kMaxProfiles = 9;
 
-std::string join_path(const std::string &a, const std::string &b) {
-    if (a.empty()) return b;
-    if (b.empty()) return a;
-    if (a[a.size() - 1] == '/') return a + b;
-    return a + "/" + b;
-}
-
 std::string strip_trailing_slashes(const std::string &p) {
     std::string out = p;
     while (out.size() > 1 && out[out.size() - 1] == '/') out.erase(out.size() - 1);

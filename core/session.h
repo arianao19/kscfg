@@ -27,7 +27,6 @@ public:
     Error redo();
 
     // True when pending edits exist and the on-disk bytes no longer match the loaded base.
-    bool has_conflict(const std::string &disk_bytes) const;
     int changed_line_count() const;
 
 private:

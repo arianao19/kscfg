@@ -50,9 +50,7 @@ public:
     void remove_line(size_t index);
 
     // Replace the entire bytes, preserving nothing. Used by explicit file-level restores/tests.
-    void assign_bytes(const std::string &bytes);
 
-    bool bytes_equal(const LineDocument &other) const;
 
 private:
     std::string bom_;

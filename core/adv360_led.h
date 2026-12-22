@@ -49,7 +49,6 @@ public:
 
     // Add or replace the line for (indicator, func). For layer functions call once per lay*.
     Error upsert_line(int indicator, const std::string &func, bool has_rgb, int r, int g, int b);
-    Error disable_line(int indicator, const std::string &func);
 
 private:
     LineDocument doc_;

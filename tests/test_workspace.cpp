@@ -34,9 +34,7 @@ TEST(workspace_open_and_inspect) {
     CHECK_EQ_INT(ws.active_profile(), 1);
     CHECK_EQ_STR(ws.firmware_right(), "1.0.69");
     CHECK_EQ_STR(ws.model(), "Advantage 360");
-    CHECK(!ws.profile_loaded(1));
     CHECK(ws.load_profile(1).ok());
-    CHECK(ws.profile_loaded(1));
     CHECK(ws.layout_exists(1));
     CHECK(ws.led_exists(1));
     CHECK(!ws.profile_dirty(1));
@@ -157,5 +155,4 @@ TEST(workspace_missing_layout_profile) {
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
     Error e = ws.load_profile(2);
     CHECK(e.code == ERR_NOT_FOUND);
-    CHECK(!ws.profile_loaded(2));
 }

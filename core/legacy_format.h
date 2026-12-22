@@ -153,7 +153,6 @@ public:
     static LegacySettings parse(const std::string &bytes);
     std::string serialize() const;
     bool get(const std::string &key, std::string *value) const;
-    Error patch(const std::string &key, const std::string &value);
 
 private:
     LineDocument doc_;

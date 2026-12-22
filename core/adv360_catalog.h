@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <string>
+#include <vector>
 
 namespace kinesis {
 
@@ -82,6 +83,12 @@ const int ADV360_MACRO_REPEAT_MAX = 9;
 
 std::string ascii_lower(const std::string &s);
 std::string ascii_trim(const std::string &s);
+// Digits only, at most 6 of them.
+bool parse_uint(const std::string &s, int *out);
+// "R,G,B", each 0..255.
+bool parse_rgb(const std::string &s, int *r, int *g, int *b);
+// Macro/pedal token list split on commas or blanks; "{x}" and "x" are the same token.
+bool split_tokens(const std::string &spec, std::vector<std::string> *out);
 
 } // namespace kinesis
 

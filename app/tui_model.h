@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "adv360_catalog.h"
+#include "platform/volume.h"
 #include "workspace.h"
 
 namespace kinesis {
@@ -130,6 +131,9 @@ private:
     std::vector<std::string> render_backup(int rows, int cols) const;
     std::vector<std::string> render_confirm_reload(int rows, int cols) const;
 };
+
+// First volume that looks like an Advantage 360 v-Drive, ADV360-labelled ones first.
+bool tui_find_source(FileSystem &fs, std::vector<VolumeInfo> volumes, std::string *source);
 
 } // namespace kinesis
 

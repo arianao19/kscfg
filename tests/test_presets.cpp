@@ -10,12 +10,6 @@ TEST(presets_list_and_unknown) {
     size_t count = 0;
     const Adv360PresetDef *presets = adv360_presets(&count);
     CHECK_EQ_INT(count, 5);
-    CHECK(adv360_find_preset("mac-thumbs") != 0);
-    CHECK(adv360_find_preset("linux-thumbs") != 0);
-    CHECK(adv360_find_preset("dvorak") != 0);
-    CHECK(adv360_find_preset("colemak") != 0);
-    CHECK(adv360_find_preset("workman") != 0);
-    CHECK(adv360_find_preset("nope") == 0);
     CHECK_EQ_STR(presets[0].id, "dvorak");
 }
 

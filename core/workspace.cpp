@@ -11,13 +11,6 @@
 namespace kinesis {
 
 namespace {
-std::string join_path(const std::string &a, const std::string &b) {
-    if (a.empty()) return b;
-    if (b.empty()) return a;
-    if (a[a.size() - 1] == '/') return a + b;
-    return a + "/" + b;
-}
-
 std::string dirname_of_rel(const std::string &rel) {
     size_t pos = rel.find_last_of('/');
     if (pos == std::string::npos) return std::string();
@@ -149,11 +142,6 @@ Error Adv360Workspace::load_profile(int profile) {
     revalidate(st);
     st->loaded = true;
     return Error();
-}
-
-bool Adv360Workspace::profile_loaded(int profile) const {
-    const ProfileState *st = state(profile);
-    return st != 0 && st->loaded;
 }
 
 const Adv360Layout &Adv360Workspace::layout(int profile) const {
@@ -289,28 +277,6 @@ Error Adv360Workspace::redo_layout(int profile) {
     e = st->layout_session.redo();
     if (!e.ok()) return e;
     st->layout = Adv360Layout::parse(st->layout_session.current());
-    revalidate(st);
-    return Error();
-}
-
-Error Adv360Workspace::undo_led(int profile) {
-    Error e = load_profile(profile);
-    if (!e.ok()) return e;
-    ProfileState *st = state(profile);
-    e = st->led_session.undo();
-    if (!e.ok()) return e;
-    st->led = Adv360LedFile::parse(st->led_session.current());
-    revalidate(st);
-    return Error();
-}
-
-Error Adv360Workspace::redo_led(int profile) {
-    Error e = load_profile(profile);
-    if (!e.ok()) return e;
-    ProfileState *st = state(profile);
-    e = st->led_session.redo();
-    if (!e.ok()) return e;
-    st->led = Adv360LedFile::parse(st->led_session.current());
     revalidate(st);
     return Error();
 }

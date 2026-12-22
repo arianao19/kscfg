@@ -5,14 +5,14 @@
 
 namespace kinesis {
 
-namespace {
-
 std::string join_path(const std::string &a, const std::string &b) {
     if (a.empty()) return b;
     if (b.empty()) return a;
     if (a[a.size() - 1] == '/') return a + b;
     return a + "/" + b;
 }
+
+namespace {
 
 std::string dirname_of(const std::string &path) {
     size_t pos = path.find_last_of('/');

@@ -87,8 +87,6 @@ TEST(device_contract_advantage2_fixture) {
     std::string v;
     CHECK(state.get("startup_file", &v));
     CHECK_EQ_STR(v, "qwerty.txt");
-    CHECK(state.patch("macro_speed", "2").ok());
-    CHECK_EQ_STR(state.serialize(), "startup_file=qwerty.txt\r\nmacro_speed=2\r\nstatus_play_speed=1\r\n");
 }
 
 TEST(device_contract_freestyle_fixtures) {
@@ -125,8 +123,6 @@ TEST(device_contract_freestyle_fixtures) {
     std::string v;
     CHECK(ks.get("led_mode", &v));
     CHECK_EQ_STR(v, "led1.txt");
-    CHECK(ks.patch("status_play_speed", "3").ok());
-    CHECK(ks.serialize().find("status_play_speed=3") != std::string::npos);
 }
 
 TEST(device_contract_savant_elite2_fixture) {

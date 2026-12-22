@@ -17,7 +17,6 @@ struct Adv360PresetDef {
 };
 
 const Adv360PresetDef *adv360_presets(size_t *count);
-const Adv360PresetDef *adv360_find_preset(const std::string &id);
 
 // Applies the preset's base-layer remaps to a draft layout as one change set. The caller
 // owns the edit session and must still review/confirm/write.

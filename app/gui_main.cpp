@@ -358,58 +358,6 @@ bool show_post_write_verified(GuiState *g, const std::vector<FileChange> &plan,
     return reload;
 }
 
-bool split_tokens(const std::string &spec, std::vector<std::string> *out) {
-    out->clear();
-    size_t i = 0;
-    while (i < spec.size()) {
-        while (i < spec.size() && (spec[i] == ',' || spec[i] == ' ' || spec[i] == '\t')) ++i;
-        if (spec.compare(i, 3, "{ }") == 0) { // official press/release marker
-            out->push_back(" ");
-            i += 3;
-            continue;
-        }
-        size_t start = i;
-        while (i < spec.size() && spec[i] != ',' && spec[i] != ' ' && spec[i] != '\t') ++i;
-        if (i > start) {
-            std::string tok = spec.substr(start, i - start);
-            if (tok.size() >= 2 && tok[0] == '{' && tok[tok.size() - 1] == '}') {
-                tok = tok.substr(1, tok.size() - 2);
-            }
-            if (tok.empty()) return false;
-            out->push_back(tok);
-        }
-    }
-    return !out->empty();
-}
-
-bool parse_int(const std::string &s, int *out) {
-    if (s.empty()) return false;
-    int v = 0;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] < '0' || s[i] > '9') return false;
-        if (v > 100000) return false;
-        v = v * 10 + (s[i] - '0');
-    }
-    *out = v;
-    return true;
-}
-
-bool parse_rgb(const std::string &s, int *r, int *g, int *b) {
-    size_t p1 = s.find(',');
-    if (p1 == std::string::npos) return false;
-    size_t p2 = s.find(',', p1 + 1);
-    if (p2 == std::string::npos || s.find(',', p2 + 1) != std::string::npos) return false;
-    int rv = 0, gv = 0, bv = 0;
-    if (!parse_int(ascii_trim(s.substr(0, p1)), &rv)) return false;
-    if (!parse_int(ascii_trim(s.substr(p1 + 1, p2 - p1 - 1)), &gv)) return false;
-    if (!parse_int(ascii_trim(s.substr(p2 + 1)), &bv)) return false;
-    if (rv > 255 || gv > 255 || bv > 255) return false;
-    *r = rv;
-    *g = gv;
-    *b = bv;
-    return true;
-}
-
 std::string default_or_uncertain(int layer, const std::string &pos) {
     std::string def;
     if (adv360_default_action(layer, pos, &def)) return def;
@@ -1010,7 +958,7 @@ void cb_taphold(Fl_Widget *, void *data) {
     std::vector<std::string> vals;
     if (!dlg.show(&vals)) return;
     int ms = 0;
-    if (!parse_int(ascii_trim(vals[2]), &ms)) {
+    if (!parse_uint(ascii_trim(vals[2]), &ms)) {
         fl_alert("threshold ms must be a number 1..999");
         return;
     }
@@ -1116,7 +1064,7 @@ void cb_led(Fl_Widget *, void *data) {
     std::vector<std::string> vals;
     if (!dlg.show(&vals)) return;
     int ind = 0;
-    if (!parse_int(ascii_trim(vals[0]), &ind) || ind < 1 || ind > 6) {
+    if (!parse_uint(ascii_trim(vals[0]), &ind) || ind < 1 || ind > 6) {
         fl_alert("indicator must be 1..6");
         return;
     }

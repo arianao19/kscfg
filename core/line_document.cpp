@@ -106,12 +106,4 @@ void LineDocument::remove_line(size_t index) {
     if (index < lines_.size()) lines_.erase(lines_.begin() + static_cast<std::ptrdiff_t>(index));
 }
 
-void LineDocument::assign_bytes(const std::string &bytes) {
-    *this = parse(bytes);
-}
-
-bool LineDocument::bytes_equal(const LineDocument &other) const {
-    return serialize() == other.serialize();
-}
-
 } // namespace kinesis

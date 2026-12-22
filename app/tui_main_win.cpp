@@ -10,13 +10,11 @@
 #include <windows.h>
 
 #include <cstdio>
-#include <algorithm>
 #include <string>
 #include <vector>
 
 #include "adv360_catalog.h"
 #include "descriptor.h"
-#include "device_registry.h"
 #include "platform/platform.h"
 #include "tui_model.h"
 #include "workspace.h"
@@ -129,34 +127,10 @@ bool next_key(TuiKey *key, bool *ctrl_c) {
     }
 }
 
-// Official app finds the v-Drive by its ADV360 label; prefer those, keep the folder fallback.
-static bool volume_labelled_adv360(const VolumeInfo &v) {
-    const DeviceDescriptor *d = find_descriptor_by_label(v.label);
-    return d != 0 && d->id == "adv360-smartset";
-}
-
 bool find_default_source(std::string *source) {
     PlatformFileSystem fs;
     std::vector<VolumeInfo> volumes;
-    Error e = platform_list_volumes(&volumes);
-    if (!e.ok()) return false;
-    std::stable_partition(volumes.begin(), volumes.end(), volume_labelled_adv360);
-    for (size_t i = 0; i < volumes.size(); ++i) {
-        bool settings_exists = false;
-        bool is_dir = false;
-        std::string base = volumes[i].path;
-        if (!base.empty() && base[base.size() - 1] != '\\' && base[base.size() - 1] != '/') {
-            base += "/";
-        }
-        if (!fs.stat(base + "settings/settings.txt", &settings_exists, &is_dir).ok()) continue;
-        if (!settings_exists) continue;
-        bool layouts_exists = false;
-        if (!fs.stat(base + "layouts", &layouts_exists, &is_dir).ok()) continue;
-        if (!layouts_exists) continue;
-        *source = base;
-        return true;
-    }
-    return false;
+    return platform_list_volumes(&volumes).ok() && tui_find_source(fs, volumes, source);
 }
 
 void print_usage() {

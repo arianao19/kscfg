@@ -80,13 +80,6 @@ const Adv360PresetDef *adv360_presets(size_t *count) {
     return kPresets;
 }
 
-const Adv360PresetDef *adv360_find_preset(const std::string &id) {
-    for (size_t i = 0; i < sizeof(kPresets) / sizeof(kPresets[0]); ++i) {
-        if (id == kPresets[i].id) return &kPresets[i];
-    }
-    return 0;
-}
-
 Error adv360_apply_preset(Adv360Layout *layout, const std::string &id) {
     if (!layout) return make_error(ERR_INTERNAL, "null layout");
     const bool thumbs = (id == "mac-thumbs" || id == "linux-thumbs");

@@ -68,9 +68,3 @@ TEST(line_document_lf_file_insert_uses_lf) {
     CHECK_EQ_STR(doc.serialize(), "one\ntwo\nthree\n");
 }
 
-TEST(line_document_assign_bytes_resets) {
-    LineDocument doc = LineDocument::parse("old\r\n");
-    doc.assign_bytes("new\n");
-    CHECK_EQ_STR(doc.serialize(), "new\n");
-    CHECK(doc.bytes_equal(LineDocument::parse("new\n")));
-}

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "tui_model.h"
 
+#include <algorithm>
 #include <cstdio>
 
 #include "descriptor.h"
+#include "device_registry.h"
 #include "presets.h"
 
 namespace kinesis {
@@ -27,8 +29,6 @@ bool contains_ci(const std::string &haystack, const std::string &needle) {
     return ascii_lower(haystack).find(ascii_lower(needle)) != std::string::npos;
 }
 
-std::string trim(const std::string &s) { return ascii_trim(s); }
-
 void split_words(const std::string &s, std::vector<std::string> *out) {
     out->clear();
     size_t i = 0;
@@ -38,35 +38,6 @@ void split_words(const std::string &s, std::vector<std::string> *out) {
         while (i < s.size() && s[i] != ' ' && s[i] != '\t') ++i;
         if (i > start) out->push_back(s.substr(start, i - start));
     }
-}
-
-bool parse_nonneg_int(const std::string &s, int *out) {
-    if (s.empty()) return false;
-    int v = 0;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] < '0' || s[i] > '9') return false;
-        if (v > 100000) return false;
-        v = v * 10 + (s[i] - '0');
-    }
-    *out = v;
-    return true;
-}
-
-bool parse_rgb(const std::string &s, int *r, int *g, int *b) {
-    size_t p1 = s.find(',');
-    if (p1 == std::string::npos) return false;
-    size_t p2 = s.find(',', p1 + 1);
-    if (p2 == std::string::npos) return false;
-    if (s.find(',', p2 + 1) != std::string::npos) return false;
-    int rv = 0, gv = 0, bv = 0;
-    if (!parse_nonneg_int(trim(s.substr(0, p1)), &rv)) return false;
-    if (!parse_nonneg_int(trim(s.substr(p1 + 1, p2 - p1 - 1)), &gv)) return false;
-    if (!parse_nonneg_int(trim(s.substr(p2 + 1)), &bv)) return false;
-    if (rv > 255 || gv > 255 || bv > 255) return false;
-    *r = rv;
-    *g = gv;
-    *b = bv;
-    return true;
 }
 
 std::string layer_name(int layer) { return ascii_trim(adv360_layer_token(layer)); }
@@ -291,7 +262,7 @@ void TuiModel::open_prompt(TuiPromptKind kind, const std::string &title) {
 }
 
 void TuiModel::submit_prompt() {
-    const std::string input = trim(prompt_input_);
+    const std::string input = ascii_trim(prompt_input_);
     Error e;
     if (prompt_kind_ == TUI_PROMPT_JUMP) {
         const std::string want = ascii_lower(input);
@@ -315,7 +286,7 @@ void TuiModel::submit_prompt() {
         std::vector<std::string> w;
         split_words(input, &w);
         int ms = 0;
-        if (w.size() != 3 || !parse_nonneg_int(w[2], &ms)) {
+        if (w.size() != 3 || !parse_uint(w[2], &ms)) {
             set_status("expected: tap hold ms");
             return;
         }
@@ -345,7 +316,7 @@ void TuiModel::submit_prompt() {
         std::vector<std::string> w;
         split_words(input, &w);
         int indicator = 0;
-        if (w.size() < 2 || !parse_nonneg_int(w[0], &indicator) || indicator < 1 ||
+        if (w.size() < 2 || !parse_uint(w[0], &indicator) || indicator < 1 ||
             indicator > 6) {
             set_status("expected: indicator(1..6) func [r,g,b]");
             return;
@@ -852,6 +823,29 @@ std::vector<std::string> TuiModel::render_confirm_reload(int rows, int cols) con
     out.push_back(clip_line("Apply? [y/N]", cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
+}
+
+// Official app finds the v-Drive by its ADV360 label; prefer those, keep the folder fallback.
+static bool volume_labelled_adv360(const VolumeInfo &v) {
+    const DeviceDescriptor *d = find_descriptor_by_label(v.label);
+    return d != 0 && d->id == "adv360-smartset";
+}
+
+bool tui_find_source(FileSystem &fs, std::vector<VolumeInfo> volumes, std::string *source) {
+    std::stable_partition(volumes.begin(), volumes.end(), volume_labelled_adv360);
+    for (size_t i = 0; i < volumes.size(); ++i) {
+        std::string base = volumes[i].path;
+        if (!base.empty() && base[base.size() - 1] != '\\' && base[base.size() - 1] != '/') {
+            base += "/";
+        }
+        bool exists = false;
+        bool is_dir = false;
+        if (!fs.stat(base + "settings/settings.txt", &exists, &is_dir).ok() || !exists) continue;
+        if (!fs.stat(base + "layouts", &exists, &is_dir).ok() || !exists || !is_dir) continue;
+        *source = base;
+        return true;
+    }
+    return false;
 }
 
 } // namespace kinesis

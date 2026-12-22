@@ -9,6 +9,9 @@
 
 namespace kinesis {
 
+// "a/b"; Windows accepts "/" too.
+std::string join_path(const std::string &a, const std::string &b);
+
 // Minimal filesystem interface so the write transaction can be fault-injected and tested
 // deterministically; platform implementations provide the real OS behavior.
 class FileSystem {

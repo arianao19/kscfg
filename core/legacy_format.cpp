@@ -797,21 +797,4 @@ bool LegacySettings::get(const std::string &key, std::string *value) const {
     return found;
 }
 
-Error LegacySettings::patch(const std::string &key, const std::string &value) {
-    if (key.empty()) return make_error(ERR_INVALID_ARGUMENT, "empty setting key");
-    const std::string k = ascii_lower(key);
-    size_t found = doc_.line_count();
-    bool found_any = false;
-    for (size_t i = 0; i < values_.size(); ++i) {
-        if (values_[i].key == k) {
-            found = values_[i].line;
-            found_any = true;
-        }
-    }
-    if (found_any) doc_.replace_line_text(found, k + "=" + value);
-    else doc_.append_line(k + "=" + value);
-    rebuild();
-    return Error();
-}
-
 } // namespace kinesis

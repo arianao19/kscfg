@@ -5,7 +5,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -16,7 +15,6 @@
 
 #include "adv360_catalog.h"
 #include "descriptor.h"
-#include "device_registry.h"
 #include "platform/posix/posix_env.h"
 #include "platform/posix/posix_fs.h"
 #include "tui_model.h"
@@ -149,31 +147,10 @@ bool read_key(TuiKey *out, bool *ctrl_c) {
     return true;
 }
 
-// Official app finds the v-Drive by its ADV360 label; prefer those, keep the folder fallback.
-static bool volume_labelled_adv360(const VolumeInfo &v) {
-    const DeviceDescriptor *d = find_descriptor_by_label(v.label);
-    return d != 0 && d->id == "adv360-smartset";
-}
-
 bool find_default_source(std::string *source) {
     PosixFileSystem fs;
     std::vector<VolumeInfo> volumes;
-    Error e = posix_list_volumes(&volumes);
-    if (!e.ok()) return false;
-    std::stable_partition(volumes.begin(), volumes.end(), volume_labelled_adv360);
-    for (size_t i = 0; i < volumes.size(); ++i) {
-        bool settings_exists = false;
-        bool is_dir = false;
-        if (!fs.stat(volumes[i].path + "/settings/settings.txt", &settings_exists, &is_dir).ok())
-            continue;
-        if (!settings_exists) continue;
-        bool layouts_exists = false;
-        if (!fs.stat(volumes[i].path + "/layouts", &layouts_exists, &is_dir).ok()) continue;
-        if (!layouts_exists) continue;
-        *source = volumes[i].path;
-        return true;
-    }
-    return false;
+    return posix_list_volumes(&volumes).ok() && tui_find_source(fs, volumes, source);
 }
 
 void draw(const std::vector<std::string> &lines, int rows) {

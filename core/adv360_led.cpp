@@ -195,18 +195,4 @@ Error Adv360LedFile::upsert_line(int indicator, const std::string &func, bool ha
     return Error();
 }
 
-Error Adv360LedFile::disable_line(int indicator, const std::string &func) {
-    const std::string f = ascii_lower(func);
-    for (size_t i = lines_.size(); i > 0; --i) {
-        const Adv360LedEntry &e = lines_[i - 1].entry;
-        if (!e.disabled && e.kind == Adv360LedEntry::LED && e.indicator == indicator &&
-            ascii_lower(e.func) == f) {
-            doc_.prepend_to_line_text(i - 1, "*");
-            rebuild_from_doc();
-            return Error();
-        }
-    }
-    return make_error(ERR_NOT_FOUND, "LED line not found");
-}
-
 } // namespace kinesis

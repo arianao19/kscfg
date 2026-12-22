@@ -87,68 +87,6 @@ bool parse_args(const std::vector<std::string> &argv, Args *out, std::string *er
     return true;
 }
 
-bool parse_int(const std::string &s, int *out) {
-    if (s.empty()) return false;
-    int v = 0;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] < '0' || s[i] > '9') return false;
-        if (v > 100000) return false;
-        v = v * 10 + (s[i] - '0');
-    }
-    *out = v;
-    return true;
-}
-
-std::string trim(const std::string &s) {
-    size_t a = 0;
-    size_t b = s.size();
-    while (a < b && (s[a] == ' ' || s[a] == '\t' || s[a] == '\r' || s[a] == '\n')) ++a;
-    while (b > a && (s[b - 1] == ' ' || s[b - 1] == '\t' || s[b - 1] == '\r' ||
-                     s[b - 1] == '\n')) --b;
-    return s.substr(a, b - a);
-}
-
-bool split_tokens(const std::string &spec, std::vector<std::string> *out) {
-    out->clear();
-    size_t i = 0;
-    while (i < spec.size()) {
-        while (i < spec.size() && (spec[i] == ',' || spec[i] == ' ' || spec[i] == '\t')) ++i;
-        if (spec.compare(i, 3, "{ }") == 0) { // official press/release marker
-            out->push_back(" ");
-            i += 3;
-            continue;
-        }
-        size_t start = i;
-        while (i < spec.size() && spec[i] != ',' && spec[i] != ' ' && spec[i] != '\t') ++i;
-        if (i > start) {
-            std::string tok = spec.substr(start, i - start);
-            if (tok.size() >= 2 && tok[0] == '{' && tok[tok.size() - 1] == '}') {
-                tok = tok.substr(1, tok.size() - 2);
-            }
-            if (tok.empty()) return false;
-            out->push_back(tok);
-        }
-    }
-    return !out->empty();
-}
-
-bool parse_rgb(const std::string &spec, int *r, int *g, int *b) {
-    size_t c1 = spec.find(',');
-    if (c1 == std::string::npos) return false;
-    size_t c2 = spec.find(',', c1 + 1);
-    if (c2 == std::string::npos) return false;
-    if (spec.find(',', c2 + 1) != std::string::npos) return false;
-    int rv = 0, gv = 0, bv = 0;
-    if (!parse_int(trim(spec.substr(0, c1)), &rv)) return false;
-    if (!parse_int(trim(spec.substr(c1 + 1, c2 - c1 - 1)), &gv)) return false;
-    if (!parse_int(trim(spec.substr(c2 + 1)), &bv)) return false;
-    if (rv > 255 || gv > 255 || bv > 255) return false;
-    *r = rv;
-    *g = gv;
-    *b = bv;
-    return true;
-}
-
 void print_usage() {
     std::printf(
         "kscfg CLI\n"
@@ -213,7 +151,7 @@ bool require_source(const Args &args, std::string *source) {
 }
 
 bool require_profile(const Args &args, int *profile) {
-    if (!args.has_opt("profile") || !parse_int(args.opt("profile"), profile) ||
+    if (!args.has_opt("profile") || !parse_uint(args.opt("profile"), profile) ||
         *profile < 1 || *profile > 9) {
         std::fprintf(stderr, "error: --profile must be 1..9\n");
         return false;
@@ -469,7 +407,7 @@ int cmd_edit(const Args &args) {
         } else if (cmd == "set-taphold") {
             int ms = 0;
             if (!args.has_opt("position") || !args.has_opt("tap") || !args.has_opt("ms") ||
-                !args.has_opt("hold") || !parse_int(args.opt("ms"), &ms)) {
+                !args.has_opt("hold") || !parse_uint(args.opt("ms"), &ms)) {
                 std::fprintf(stderr, "error: --position --tap --ms --hold are required\n");
                 return 2;
             }
@@ -499,7 +437,7 @@ int cmd_edit(const Args &args) {
     } else if (cmd == "set-led") {
         if (!require_profile(args, &profile)) return 2;
         int indicator = 0;
-        if (!args.has_opt("indicator") || !parse_int(args.opt("indicator"), &indicator) ||
+        if (!args.has_opt("indicator") || !parse_uint(args.opt("indicator"), &indicator) ||
             indicator < 1 || indicator > 6 || !args.has_opt("func")) {
             std::fprintf(stderr, "error: --indicator 1..6 and --func are required\n");
             return 2;
@@ -606,7 +544,7 @@ int finish_workspace_change(const Args &args, Adv360Workspace &ws, PlatformFileS
 
 
 int legacy_layer(const std::string &s, int *out) {
-    const std::string v = ascii_lower(trim(s));
+    const std::string v = ascii_lower(ascii_trim(s));
     if (v.empty() || v == "0" || v == "top" || v == "base") { *out = 0; return 1; }
     if (v == "1" || v == "fn" || v == "keypad" || v == "kp") { *out = 1; return 1; }
     return 0;
@@ -625,7 +563,7 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
     Error e = LegacyWorkspace::open(&fs, args.opt("source"), app, args.opt("model"), &ws);
     if (!e.ok()) { print_error(e); return 1; }
     int profile = ws.active_profile();
-    if (args.has_opt("profile") && (!parse_int(args.opt("profile"), &profile) ||
+    if (args.has_opt("profile") && (!parse_uint(args.opt("profile"), &profile) ||
                                     profile < ws.first_profile() || profile > ws.last_profile())) {
         std::fprintf(stderr, "error: --profile must be %d..%d for this model\n", ws.first_profile(),
                      ws.last_profile());
@@ -667,7 +605,7 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
         e = ws.set_remap(profile, layer, args.opt("position"), args.opt("action"));
     } else if (cmd == "set-taphold") {
         int ms = 0;
-        if (!parse_int(args.opt("ms"), &ms)) { std::fprintf(stderr, "error: --ms N required\n"); return 2; }
+        if (!parse_uint(args.opt("ms"), &ms)) { std::fprintf(stderr, "error: --ms N required\n"); return 2; }
         e = ws.set_taphold(profile, layer, args.opt("position"), args.opt("tap"), ms, args.opt("hold"));
     } else if (cmd == "set-macro") {
         if (args.has_opt("cotrigger")) {

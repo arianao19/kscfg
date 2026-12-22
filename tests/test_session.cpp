@@ -38,18 +38,6 @@ TEST(session_noop_apply_does_not_push_history) {
     CHECK(!s.dirty());
 }
 
-TEST(session_conflict_detection) {
-    EditSession s;
-    s.load("base\n");
-    CHECK(!s.has_conflict("base\n"));
-    CHECK(!s.has_conflict("other\n"));
-    CHECK(s.apply("mine\n").ok());
-    CHECK(!s.has_conflict("base\n"));
-    CHECK(s.has_conflict("other\n"));
-    s.undo();
-    CHECK(!s.has_conflict("other\n"));
-}
-
 TEST(session_new_edit_clears_redo) {
     EditSession s;
     s.load("a");
