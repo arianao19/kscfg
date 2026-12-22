@@ -55,6 +55,14 @@ TEST(led_upsert_replaces_matching_line_and_preserves_others) {
     CHECK(!f.upsert_line(0, "caps", true, 300, 0, 0).ok());
 }
 
+TEST(led_upsert_keeps_factory_lowercase_spelling) {
+    Adv360LedFile f = Adv360LedFile::parse("[ind1]>[caps][255][255][255]\r\n[ind3]>[lay1][0][0][255]\r\n");
+    CHECK(f.upsert_line(2, "lay1", true, 255, 255, 0).ok());
+    CHECK(f.upsert_line(4, "nmlk", true, 1, 2, 3).ok());
+    CHECK_EQ_STR(f.serialize(),
+                 "[ind1]>[caps][255][255][255]\r\n[ind3]>[lay1][255][255][0]\r\n[ind5]>[nmlk][1][2][3]\r\n");
+}
+
 TEST(led_disable_line) {
     Adv360LedFile f = Adv360LedFile::parse("[IND1]>[caps][1][2][3]\n");
     Error e = f.disable_line(0, "caps");

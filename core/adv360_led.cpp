@@ -173,7 +173,14 @@ Error Adv360LedFile::upsert_line(int indicator, const std::string &func, bool ha
         return make_error(ERR_INVALID_ARGUMENT, "RGB component out of range 0..255");
     }
     const std::string f = ascii_lower(func);
-    const std::string rendered = adv360_format_led(indicator, f, has_rgb, r, g, b);
+    std::string rendered = adv360_format_led(indicator, f, has_rgb, r, g, b);
+    // Factory files spell "[ind"; keep the file's own spelling so lines stay uniform.
+    for (size_t i = 0; i < lines_.size(); ++i) {
+        if (lines_[i].raw.text.compare(0, 4, "[ind") == 0) {
+            rendered.replace(1, 3, "ind");
+            break;
+        }
+    }
     for (size_t i = 0; i < lines_.size(); ++i) {
         const Adv360LedEntry &e = lines_[i].entry;
         if (!e.disabled && e.kind == Adv360LedEntry::LED && e.indicator == indicator &&
