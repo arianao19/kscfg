@@ -406,9 +406,42 @@ void rebuild_positions(GuiState *g) {
     }
 }
 
-const FamilyKeyDef *selected_key(GuiState *g) {
+// Text after the position name in the key list and the detail line.
+std::string key_text(GuiState *g, const std::string &pos, bool *custom) {
+    *custom = false;
+    if (g->legacy) {
+        const FamilyKeyDef *k = family_find_key(*g->family, fam_layer(g), pos);
+        return k ? g->lws.describe_key(g->profile, g->layer, *k, custom) : "";
+    }
+    if (profile_readonly(g)) return default_or_uncertain(g->layer, pos);
+    const Adv360Layout &layout = g->ws.layout(g->profile);
+    size_t idx = 0;
+    if (!layout.find_effective_binding(g->layer, pos, &idx)) return default_or_uncertain(g->layer, pos);
+    *custom = true;
+    return entry_text(layout.line(idx).entry);
+}
+
+// Selected key position, or 0 when nothing valid is selected.
+const std::string *selected_pos(const GuiState *g) {
     if (g->selected < 0 || g->selected >= static_cast<int>(g->positions.size())) return 0;
-    return family_find_key(*g->family, fam_layer(g), g->positions[static_cast<size_t>(g->selected)]);
+    return &g->positions[static_cast<size_t>(g->selected)];
+}
+
+// Shared precondition of every edit action; tells the user why when it fails.
+bool can_edit(GuiState *g, bool need_key) {
+    if (!g->opened) {
+        set_status(g, "open a v-Drive first");
+        return false;
+    }
+    if (profile_readonly(g)) {
+        set_status(g, "profile 0 is factory read-only; select profile 1..9");
+        return false;
+    }
+    if (need_key && !selected_pos(g)) {
+        set_status(g, "select a key first");
+        return false;
+    }
+    return true;
 }
 
 class KeyboardCanvas : public Fl_Widget {
@@ -422,31 +455,19 @@ public:
 void select_position(GuiState *g, int index);
 
 void refresh_detail(GuiState *g) {
-    if (!g->opened || g->selected < 0 ||
-        g->selected >= static_cast<int>(g->positions.size())) {
+    const std::string *pos = selected_pos(g);
+    if (!g->opened || !pos) {
         g->detail->value("");
         return;
     }
-    const std::string &pos = g->positions[static_cast<size_t>(g->selected)];
-    std::string line = "position " + pos + "  layer " +
+    std::string line = "position " + *pos + "  layer " +
                        (g->legacy ? g->lws.layer_label(g->layer)
                                   : std::string(adv360_layer_token(g->layer))) + "  ";
-    if (g->legacy) {
-        const FamilyKeyDef *k = selected_key(g);
-        bool custom = false;
-        const std::string text = k ? g->lws.describe_key(g->profile, g->layer, *k, &custom) : "";
-        line += custom ? ("custom " + text) : ("default " + (text.empty() ? "(not documented)" : text));
-    } else if (profile_readonly(g)) {
-        line += "factory default " + default_or_uncertain(g->layer, pos) + " (read-only)";
-    } else {
-        const Adv360Layout &layout = g->ws.layout(g->profile);
-        size_t idx = 0;
-        if (layout.find_effective_binding(g->layer, pos, &idx)) {
-            line += "custom " + entry_text(layout.line(idx).entry);
-        } else {
-            line += "default " + default_or_uncertain(g->layer, pos);
-        }
-    }
+    bool custom = false;
+    const std::string text = key_text(g, *pos, &custom);
+    if (custom) line += "custom " + text;
+    else if (profile_readonly(g)) line += "factory default " + text + " (read-only)";
+    else line += "default " + (text.empty() ? "(not documented)" : text);
     g->detail->value(line.c_str());
 }
 
@@ -457,22 +478,9 @@ void refresh_list(GuiState *g) {
         const std::string &pos = g->positions[i];
         std::string line = pos;
         while (line.size() < 8) line += ' ';
-        if (g->legacy) {
-            const FamilyKeyDef *k = family_find_key(*g->family, fam_layer(g), pos);
-            bool custom = false;
-            const std::string text = k ? g->lws.describe_key(g->profile, g->layer, *k, &custom) : "";
-            line += custom ? ("  custom  " + text) : ("  default " + text);
-        } else if (profile_readonly(g)) {
-            line += "  default " + default_or_uncertain(g->layer, pos);
-        } else {
-            const Adv360Layout &layout = g->ws.layout(g->profile);
-            size_t idx = 0;
-            if (layout.find_effective_binding(g->layer, pos, &idx)) {
-                line += "  custom  " + entry_text(layout.line(idx).entry);
-            } else {
-                line += "  default " + default_or_uncertain(g->layer, pos);
-            }
-        }
+        bool custom = false;
+        const std::string text = key_text(g, pos, &custom);
+        line += (custom ? "  custom  " : "  default ") + text;
         g->keys->add(line.c_str());
     }
     if (!g->positions.empty()) {
@@ -881,14 +889,9 @@ void cb_action_select(Fl_Widget *, void *data) {
 
 void cb_assign(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
-    if (!g->opened) return;
-    if (profile_readonly(g)) {
-        set_status(g, "profile 0 is factory read-only");
-        return;
-    }
-    if (g->selected < 0 || g->selected >= static_cast<int>(g->positions.size())) return;
+    if (!can_edit(g, true)) return;
     const std::string token = ascii_trim(g->action->value() ? g->action->value() : "");
-    const std::string &pos = g->positions[static_cast<size_t>(g->selected)];
+    const std::string &pos = *selected_pos(g);
     Error e;
     if (g->legacy && g->lws.is_pedal_device()) {
         e = g->lws.set_pedal(pos, std::vector<std::string>(1, token));
@@ -903,18 +906,13 @@ void cb_assign(Fl_Widget *, void *data) {
     }
     g->action->value("");
     refresh_list(g);
-    set_status(g, "assigned " + g->positions[static_cast<size_t>(g->selected)] + " -> " + token);
+    set_status(g, "assigned " + pos + " -> " + token);
 }
 
 void cb_disable(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
-    if (!g->opened) return;
-    if (profile_readonly(g)) {
-        set_status(g, "profile 0 is factory read-only");
-        return;
-    }
-    if (g->selected < 0 || g->selected >= static_cast<int>(g->positions.size())) return;
-    const std::string &pos = g->positions[static_cast<size_t>(g->selected)];
+    if (!can_edit(g, true)) return;
+    const std::string &pos = *selected_pos(g);
     Error e;
     if (g->legacy && g->lws.is_pedal_device()) {
         e = g->lws.set_pedal(pos, std::vector<std::string>()); // official: "[pedal]>" = unassigned
@@ -940,18 +938,14 @@ void cb_disable(Fl_Widget *, void *data) {
 
 void cb_taphold(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
-    if (!g->opened || profile_readonly(g)) {
-        set_status(g, "select a programmable profile first");
-        return;
-    }
-    if (g->selected < 0 || g->selected >= static_cast<int>(g->positions.size())) return;
+    if (!can_edit(g, true)) return;
     if (g->legacy && !g->lws.descriptor().has_taphold) {
         set_status(g, "tap-and-hold is not available on this model");
         return;
     }
     const char *labels[] = {"Tap action", "Hold action", "Threshold ms (1..999)"};
     std::vector<std::string> init;
-    init.push_back(g->legacy ? std::string(g->positions[static_cast<size_t>(g->selected)]) : "a");
+    init.push_back(g->legacy ? *selected_pos(g) : "a");
     init.push_back(g->legacy ? "lctrl" : "lctr");
     init.push_back("250"); // Kinesis-recommended delay (Direct Programming Guide)
     FormDialog dlg("Tap-and-Hold", 3, labels, init);
@@ -962,7 +956,7 @@ void cb_taphold(Fl_Widget *, void *data) {
         fl_alert("threshold ms must be a number 1..999");
         return;
     }
-    const std::string &pos = g->positions[static_cast<size_t>(g->selected)];
+    const std::string &pos = *selected_pos(g);
     Error e = g->legacy ? g->lws.set_taphold(g->profile, g->layer, pos, ascii_trim(vals[0]), ms,
                                              ascii_trim(vals[1]))
                         : g->ws.set_taphold(g->profile, g->layer, pos, ascii_trim(vals[0]), ms,
@@ -984,14 +978,11 @@ void cb_taphold(Fl_Widget *, void *data) {
 
 void cb_macro(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
-    if (!g->opened || profile_readonly(g)) {
-        set_status(g, "select a programmable profile first");
-        return;
-    }
-    if (g->legacy && g->lws.is_pedal_device()) {
+    const bool pedal = g->legacy && g->lws.is_pedal_device();
+    if (!can_edit(g, pedal)) return;
+    if (pedal) {
         // Savant Elite2: several actions / press-release strokes on one pedal (official
         // "multiple keys" mode), e.g. -lctrl,c,+lctrl.
-        if (g->selected < 0 || g->selected >= static_cast<int>(g->positions.size())) return;
         const char *plabels[] = {"Pedal actions (comma/space; -key press, +key release)"};
         std::vector<std::string> pinit(1, "-lctrl,c,+lctrl");
         FormDialog pdlg("Pedal actions", 1, plabels, pinit);
@@ -1002,7 +993,7 @@ void cb_macro(Fl_Widget *, void *data) {
             fl_alert("enter at least one action");
             return;
         }
-        Error pe = g->lws.set_pedal(g->positions[static_cast<size_t>(g->selected)], ptokens);
+        Error pe = g->lws.set_pedal(*selected_pos(g), ptokens);
         if (!pe.ok()) { show_error(g, pe); return; }
         refresh_list(g);
         set_status(g, "pedal actions saved as draft");
@@ -1010,10 +1001,11 @@ void cb_macro(Fl_Widget *, void *data) {
     }
     const char *labels[] = {"Trigger", "Co-trigger (empty = none)", "Tokens (comma/space)"};
     std::vector<std::string> init;
-    init.push_back(g->legacy ? std::string(g->positions.empty() ? "" : g->positions[static_cast<size_t>(g->selected)]) : "hk4");
+    const std::string *sel = selected_pos(g);
+    init.push_back(g->legacy ? (sel ? *sel : std::string()) : "hk4");
     init.push_back("");
     init.push_back("h,i");
-    FormDialog dlg("Macro editor", g->legacy ? 3 : 3, labels, init);
+    FormDialog dlg("Macro editor", 3, labels, init);
     std::vector<std::string> vals;
     if (!dlg.show(&vals)) return;
     std::vector<std::string> tokens;
@@ -1051,10 +1043,7 @@ bool adv360_only(GuiState *g, const char *what) {
 void cb_led(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     if (adv360_only(g, "Lighting editing")) return;
-    if (!g->opened || profile_readonly(g)) {
-        set_status(g, "select a programmable profile first");
-        return;
-    }
+    if (!can_edit(g, false)) return;
     const char *labels[] = {"Indicator (1..6)", "Function (caps/prof/nkro/nmlk/sclk/batt/null/layd..lay3)", "RGB R,G,B (empty for batt/null)"};
     std::vector<std::string> init;
     init.push_back("1");
@@ -1110,10 +1099,16 @@ void cb_settings(Fl_Widget *, void *data) {
     FormDialog dlg("Global keyboard settings", 3, labels, init);
     std::vector<std::string> vals;
     if (!dlg.show(&vals)) return;
-    Error e = g->ws.patch_setting("profile", ascii_trim(vals[0]));
-    if (e.ok()) e = g->ws.patch_setting("status", ascii_trim(vals[1]));
-    if (e.ok()) e = g->ws.patch_setting("lock", ascii_trim(vals[2]));
-    if (!e.ok()) { show_error(g, e); return; }
+    const char *keys[] = {"profile", "status", "lock"};
+    // Check all three first: a bad third value must not leave the first two half-applied.
+    for (int i = 0; i < 3; ++i) {
+        Error bad = adv360_validate_user_setting(keys[i], ascii_trim(vals[static_cast<size_t>(i)]));
+        if (!bad.ok()) { show_error(g, bad); return; }
+    }
+    for (int i = 0; i < 3; ++i) {
+        Error e = g->ws.patch_setting(keys[i], ascii_trim(vals[static_cast<size_t>(i)]));
+        if (!e.ok()) { show_error(g, e); return; }
+    }
     refresh_list(g);
     set_status(g, "settings saved as draft; review with Write");
 }
@@ -1121,10 +1116,7 @@ void cb_settings(Fl_Widget *, void *data) {
 void cb_presets(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     if (adv360_only(g, "Presets")) return;
-    if (!g->opened || profile_readonly(g)) {
-        set_status(g, "select a programmable profile first");
-        return;
-    }
+    if (!can_edit(g, false)) return;
     const char *labels[] = {"Preset id (dvorak, colemak, workman, mac-thumbs, linux-thumbs)"};
     std::vector<std::string> init;
     init.push_back("dvorak");
@@ -1139,10 +1131,7 @@ void cb_presets(Fl_Widget *, void *data) {
 
 void cb_backups(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
-    if (!g->opened || profile_readonly(g)) {
-        set_status(g, "select a programmable profile first");
-        return;
-    }
+    if (!can_edit(g, false)) return;
     std::vector<std::string> backups = g->legacy ? g->lws.list_backups() : g->ws.list_backups();
     if (backups.empty()) {
         fl_message("No backups found.");
@@ -1187,10 +1176,7 @@ void cb_export(Fl_Widget *, void *data) {
 void cb_import(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     if (adv360_only(g, "Import")) return;
-    if (!g->opened || profile_readonly(g)) {
-        set_status(g, "select a programmable profile first");
-        return;
-    }
+    if (!can_edit(g, false)) return;
     const char *labels[] = {"Import directory (contains manifest.txt)"};
     std::vector<std::string> init;
     init.push_back("/tmp/kinesis-snapshot");
@@ -1203,28 +1189,29 @@ void cb_import(Fl_Widget *, void *data) {
     set_status(g, "snapshot imported as draft");
 }
 
-void cb_undo(Fl_Widget *, void *data) {
-    GuiState *g = static_cast<GuiState *>(data);
-    if (!g->opened || profile_readonly(g)) return;
-    Error e = g->legacy ? g->lws.undo(g->profile) : g->ws.undo_layout(g->profile);
+void undo_or_redo(GuiState *g, bool undo) {
+    if (!can_edit(g, false)) return;
+    Error e;
+    if (g->legacy) e = undo ? g->lws.undo(g->profile) : g->lws.redo(g->profile);
+    else e = undo ? g->ws.undo_layout(g->profile) : g->ws.redo_layout(g->profile);
     if (!e.ok()) {
         set_status(g, e.message);
         return;
     }
     refresh_list(g);
-    set_status(g, "undo");
+    set_status(g, undo ? "undo" : "redo");
 }
 
-void cb_redo(Fl_Widget *, void *data) {
-    GuiState *g = static_cast<GuiState *>(data);
-    if (!g->opened || profile_readonly(g)) return;
-    Error e = g->legacy ? g->lws.redo(g->profile) : g->ws.redo_layout(g->profile);
-    if (!e.ok()) {
-        set_status(g, e.message);
-        return;
-    }
-    refresh_list(g);
-    set_status(g, "redo");
+void cb_undo(Fl_Widget *, void *data) { undo_or_redo(static_cast<GuiState *>(data), true); }
+void cb_redo(Fl_Widget *, void *data) { undo_or_redo(static_cast<GuiState *>(data), false); }
+
+// "code line N: message", as the CLI prints it.
+std::string issue_text(const ValidationIssue &is) {
+    std::ostringstream oss;
+    oss << is.code;
+    if (is.line > 0) oss << " line " << is.line;
+    oss << ": " << is.message;
+    return oss.str();
 }
 
 void cb_validate(Fl_Widget *, void *data) {
@@ -1238,9 +1225,7 @@ void cb_validate(Fl_Widget *, void *data) {
         const ValidationIssue &is = r.issues[i];
         oss << "\n" << (is.severity == SEV_ERROR ? "ERROR " :
                         (is.severity == SEV_WARNING ? "WARN " : "INFO "))
-            << is.code;
-        if (is.line > 0) oss << " line " << is.line;
-        oss << ": " << is.message;
+            << issue_text(is);
     }
     set_status(g, oss.str());
     fl_message("%s", oss.str().c_str());
@@ -1263,11 +1248,7 @@ void cb_write(Fl_Widget *, void *data) {
         std::ostringstream oss;
         oss << "validation errors block write:";
         for (size_t i = 0; i < r.issues.size(); ++i) {
-            if (r.issues[i].severity == SEV_ERROR) {
-                oss << "\nERROR " << r.issues[i].code;
-                if (r.issues[i].line > 0) oss << " line " << r.issues[i].line;
-                oss << ": " << r.issues[i].message;
-            }
+            if (r.issues[i].severity == SEV_ERROR) oss << "\nERROR " << issue_text(r.issues[i]);
         }
         set_status(g, oss.str());
         fl_alert("%s", oss.str().c_str());
@@ -1298,11 +1279,7 @@ void cb_write(Fl_Widget *, void *data) {
     for (size_t i = 0; i < r.issues.size(); ++i) {
         if (r.issues[i].severity != SEV_WARNING) continue;
         if (warnings++ == 0) msg << "Warnings (do not block):\n";
-        if (warnings <= 5) {
-            msg << "  " << r.issues[i].code;
-            if (r.issues[i].line > 0) msg << " line " << r.issues[i].line;
-            msg << ": " << r.issues[i].message << "\n";
-        }
+        if (warnings <= 5) msg << "  " << issue_text(r.issues[i]) << "\n";
     }
     if (warnings > 5) msg << "  ... " << (warnings - 5) << " more (Validate shows all)\n";
     const std::string timestamp = platform_timestamp_now();

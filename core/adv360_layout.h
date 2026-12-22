@@ -110,6 +110,8 @@ bool adv360_parse_remap_text(const std::string &text, std::string *position,
                              std::string *action);
 bool adv360_parse_taphold_text(const std::string &text, Adv360TapHold *out);
 bool adv360_parse_macro_text(const std::string &text, Adv360Macro *out);
+// Speed {sN}, repeat {xN}, delay {dN}/{dran} and press/release {-x}/{+x} are not keystrokes:
+// the Programming Guide's 500-keystrokes-per-macro limit counts only plain keys.
 bool adv360_is_macro_special_token(const std::string &token);
 std::string adv360_format_remap(const std::string &position, const std::string &action);
 std::string adv360_format_taphold(const std::string &position, const std::string &tap,

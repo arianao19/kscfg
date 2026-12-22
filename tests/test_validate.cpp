@@ -85,6 +85,12 @@ TEST(validate_macro_limits_and_tokens) {
     ValidationReport rbad;
     validate_adv360_layout(bad, &rbad);
     CHECK(rbad.has_errors());
+    // Speed/repeat/delay/press/release tokens do not count toward the 500.
+    Adv360Layout ok_specials =
+        Adv360Layout::parse("<base>\n" + ok_line + "{s5}{x2}{d100}{dran}{-lshf}{+lshf}\n");
+    ValidationReport rokspec;
+    validate_adv360_layout(ok_specials, &rokspec);
+    CHECK(!rokspec.has_errors());
 
     Adv360Layout specials = Adv360Layout::parse(
         "<base>\n{a}>{b}{s5}{x9}{d100}{dran}{-a}{+b}\n");

@@ -71,35 +71,32 @@ bool action_is_layer_shift(const std::string &tok) {
     return !t.empty() && t[t.size() - 1] == 's';
 }
 
-bool validate_macro_token(const std::string &tok, ValidationReport *report, int line) {
+void validate_macro_token(const std::string &tok, ValidationReport *report, int line) {
     const std::string t = ascii_lower(tok);
     if (t.size() >= 2 && t[0] == 's' && t[1] >= '0' && t[1] <= '9') {
         int v = 0;
         if (!digits_value(t.substr(1), ADV360_MACRO_SPEED_MIN, ADV360_MACRO_SPEED_MAX, &v)) {
             report->add(SEV_ERROR, "invalid-macro-speed", line,
                         "macro speed must be 1..9: {" + tok + "}");
-            return false;
         }
-        return true; // special, not a keystroke
+        return;
     }
     if (t.size() >= 2 && t[0] == 'x' && t[1] >= '0' && t[1] <= '9') {
         int v = 0;
         if (!digits_value(t.substr(1), ADV360_MACRO_REPEAT_MIN, ADV360_MACRO_REPEAT_MAX, &v)) {
             report->add(SEV_ERROR, "invalid-macro-repeat", line,
                         "macro repeat must be 1..9: {" + tok + "}");
-            return false;
         }
-        return true;
+        return;
     }
-    if (t == "dran") return true;
+    if (t == "dran") return;
     if (t.size() >= 2 && t[0] == 'd' && t[1] >= '0' && t[1] <= '9') {
         int v = 0;
         if (!digits_value(t.substr(1), 1, 999, &v)) {
             report->add(SEV_ERROR, "invalid-macro-delay", line,
                         "macro delay must be 1..999 ms: {" + tok + "}");
-            return false;
         }
-        return true;
+        return;
     }
     if (t.size() >= 2 && (t[0] == '-' || t[0] == '+')) {
         const std::string target = t.substr(1);
@@ -107,14 +104,12 @@ bool validate_macro_token(const std::string &tok, ValidationReport *report, int 
             report->add(SEV_ERROR, "unknown-action", line,
                         "unknown action in macro stroke: {" + tok + "}");
         }
-        return true;
+        return;
     }
     if (!adv360_is_action(tok)) {
         report->add(SEV_ERROR, "unknown-action", line,
                     "unknown action token in macro: {" + tok + "}");
-        return false;
     }
-    return false; // counts as a keystroke
 }
 
 } // namespace
@@ -212,9 +207,8 @@ void validate_adv360_layout(const Adv360Layout &layout, ValidationReport *report
             int keystrokes = 0;
             total_macro_tokens += static_cast<int>(e.macro.tokens.size());
             for (size_t t = 0; t < e.macro.tokens.size(); ++t) {
-                if (!validate_macro_token(e.macro.tokens[t], report, ln)) {
-                    ++keystrokes;
-                }
+                validate_macro_token(e.macro.tokens[t], report, ln);
+                if (!adv360_is_macro_special_token(e.macro.tokens[t])) ++keystrokes;
             }
             if (keystrokes > ADV360_MAX_KEYSTROKES_PER_MACRO) {
                 report->add(SEV_ERROR, "macro-too-many-keystrokes", ln,

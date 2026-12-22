@@ -628,6 +628,11 @@ Error Adv360Workspace::apply(int profile, const std::string &timestamp,
         Error e = load_profile(profile);
         if (!e.ok()) return e;
     }
+    // Last gate before the device: patch, import and restore check this too, but any
+    // future path that dirties settings.txt must still not reach the keyboard.
+    if (settings_session_.dirty() && !adv360_smartset_descriptor().settings_writable_by_user) {
+        return make_error(ERR_UNSUPPORTED, "settings.txt is read-only", 0, settings_rel_path());
+    }
     Error e = check_conflicts(profile);
     if (!e.ok()) return e;
     ValidationReport report = validation(profile);

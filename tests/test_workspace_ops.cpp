@@ -95,3 +95,25 @@ TEST(workspace_backup_restore_export_import) {
     fs2.add_file("/src/empty/manifest.txt", "version=1\n");
     CHECK(ws2.import_snapshot(1, "/src/empty").code == ERR_NOT_FOUND);
 }
+
+TEST(workspace_import_and_restore_never_touch_settings_txt) {
+    FakeFileSystem fs;
+    ws_setup(fs);
+    const std::string before = fs.get_file("/dev/settings/settings.txt");
+    fs.add_file("/src/manifest.txt", "version=1\nprofile=1\n");
+    fs.add_file("/src/layouts/layout1.txt", "<base>\r\n[a]>[b]\r\n");
+    fs.add_file("/src/settings/settings.txt", "profile=9\r\nstatus=0\r\nlock=ON\r\n");
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    CHECK(ws.import_snapshot(1, "/src").ok());
+    CHECK(!ws.settings_dirty());
+    TransactionResult res;
+    CHECK(ws.apply(1, "2026-12-22T00-00-00", &res).ok());
+    CHECK_EQ_STR(fs.get_file("/dev/settings/settings.txt"), before);
+    // A backup holding different settings must not bring them back either.
+    fs.add_file("/app/backups/2026-12-22T00-00-00/settings/settings.txt", "profile=9\r\n");
+    CHECK(ws.restore_backup(1, "2026-12-22T00-00-00").ok());
+    CHECK(!ws.settings_dirty());
+    CHECK(ws.apply(1, "2026-12-22T00-00-01", &res).ok());
+    CHECK_EQ_STR(fs.get_file("/dev/settings/settings.txt"), before);
+}
