@@ -28,7 +28,7 @@ Advantage 360 v-Drive files are verified; no write has been tested on a real key
 | Last enabled binding wins; `*` disables without deleting text | `tests/test_layout.cpp`, `test_fixtures.cpp` |
 | Validation uses official Guide limits (100 macros, 500 keystrokes/macro, 7200 total macro tokens/layout, delays 1-999 ms, LED `[lay]`/`[lay3]`) | `tests/test_validate.cpp` |
 | Backup exists before any replacement; backup collision gets unique suffix; old backups never overwritten | `tests/test_transaction*.cpp` |
-| Backup→in-place write→fsync→read-back (official app write method, no temp files on the v-Drive); a failed write restores already-written files and keeps the backup; a lock is only cleared when its own journal shows the write finished, so concurrent GUI/CLI writes never overlap; a device file changed since loading is a conflict | `tests/test_transaction.cpp` fault injection, `tests/test_legacy_workspace.cpp` two sessions |
+| Backup→in-place write→fsync→read-back (official app write method, no temp files on the v-Drive); a failed write, flush or read-back restores already-written files and keeps the backup; a lock is only cleared when its own journal shows the write finished, so concurrent GUI/CLI writes never overlap; a device file changed since loading is a conflict | `tests/test_transaction.cpp` fault injection, `tests/test_legacy_workspace.cpp` two sessions |
 | External file change becomes conflict, never silent overwrite | `tests/test_workspace.cpp` |
 | Export cannot write inside the device root; import/restore are drafts only | `tests/test_workspace_ops.cpp` |
 | Read-only commands make zero write/rename/remove/mkdir/fsync calls on a write-protected tree and create no app-data | `tests/readonly_smoke.sh` |

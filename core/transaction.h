@@ -25,19 +25,28 @@ public:
     virtual Error write_file(const std::string &path, const std::string &bytes) = 0;
     virtual Error fsync_file(const std::string &path) = 0;
     virtual Error fsync_dir(const std::string &path) = 0;
-    virtual Error rename_replace(const std::string &from, const std::string &to) = 0;
     // Create a new file atomically; returns ERR_BUSY when the path already exists.
     virtual Error create_exclusive(const std::string &path, const std::string &bytes) = 0;
     virtual Error remove_file(const std::string &path) = 0;
+    // Absolute form of an existing path, with "." and ".." (and POSIX symlinks) resolved.
+    virtual Error real_path(const std::string &path, std::string *out) = 0;
 };
+
+// Reads a file that may be missing: a missing file (or a folder in its place) is not an error,
+// it leaves *bytes empty and *exists false. A failed stat or read is.
+Error read_if_exists(FileSystem *fs, const std::string &path, std::string *bytes, bool *exists);
 
 struct FileChange {
     std::string rel_path; // '/'-separated, relative to device root
     std::string new_bytes;
+    bool has_base;          // refuse the write unless the file still holds base_bytes
+    std::string base_bytes; // empty also matches a missing file
 
-    FileChange() {}
+    FileChange() : has_base(false) {}
     FileChange(const std::string &rel, const std::string &bytes)
-        : rel_path(rel), new_bytes(bytes) {}
+        : rel_path(rel), new_bytes(bytes), has_base(false) {}
+    FileChange(const std::string &rel, const std::string &bytes, const std::string &base)
+        : rel_path(rel), new_bytes(bytes), has_base(true), base_bytes(base) {}
 };
 
 struct TransactionRequest {

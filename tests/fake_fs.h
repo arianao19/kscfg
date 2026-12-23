@@ -25,7 +25,6 @@ public:
         OP_WRITE,
         OP_FSYNC_FILE,
         OP_FSYNC_DIR,
-        OP_RENAME,
         OP_CREATE_EXCLUSIVE,
         OP_REMOVE
     };
@@ -201,21 +200,8 @@ public:
         return kinesis::Error();
     }
 
-    kinesis::Error rename_replace(const std::string &from, const std::string &to) {
-        ops_log.push_back("rename " + from + " -> " + to);
-        kinesis::Error inj = inject(OP_RENAME, to);
-        if (!inj.ok()) return inj;
-        std::map<std::string, std::string>::iterator it = files.find(from);
-        if (it == files.end()) {
-            return kinesis::make_error(kinesis::ERR_NOT_FOUND, "source missing", 0, from);
-        }
-        const std::string p = parent_dir(to);
-        if (!p.empty() && dirs.find(p) == dirs.end()) {
-            return kinesis::make_error(kinesis::ERR_NOT_FOUND, "target parent missing", 0, p);
-        }
-        const std::string bytes = it->second;
-        files.erase(it);
-        files[to] = bytes;
+    kinesis::Error real_path(const std::string &path, std::string *out) {
+        *out = path == "." ? std::string("/") : path;
         return kinesis::Error();
     }
 

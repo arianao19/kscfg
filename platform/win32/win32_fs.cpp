@@ -112,6 +112,12 @@ Error Win32FileSystem::make_dirs(const std::string &path) {
     if (full.size() >= 2 && full[1] == L':') {
         cur = full.substr(0, 2);
         i = 2;
+    } else if (full.compare(0, 2, L"\\\\") == 0) {
+        // "\\\\server\\share" (redirected APPDATA) always exists and cannot be created.
+        size_t share = full.find(L'\\', 2);
+        if (share != std::wstring::npos) share = full.find(L'\\', share + 1);
+        i = (share == std::wstring::npos) ? full.size() : share;
+        cur = full.substr(0, i);
     }
     while (i < full.size()) {
         while (i < full.size() && (full[i] == L'\\' || full[i] == L'/')) ++i;
@@ -151,7 +157,9 @@ Error Win32FileSystem::list_dir(const std::string &path, std::vector<std::string
         if (name == L"." || name == L"..") continue;
         out.push_back(from_wide(name));
     } while (FindNextFileW(h, &data));
+    const DWORD end = GetLastError();
     FindClose(h);
+    if (end != ERROR_NO_MORE_FILES) return win32_error(end, "find next failed", path);
     if (names) *names = out;
     return Error();
 }
@@ -201,7 +209,7 @@ Error Win32FileSystem::fsync_file(const std::string &path) {
 
 Error Win32FileSystem::fsync_dir(const std::string &path) {
     // Windows protects directory handles; FlushFileBuffers on a directory is best-effort.
-    // File content is already flushed and MoveFileEx uses MOVEFILE_WRITE_THROUGH.
+    // File content is already flushed by fsync_file.
     const std::wstring w = normalize_wide(path);
     HANDLE h = CreateFileW(w.c_str(), GENERIC_READ,
                            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
@@ -223,15 +231,6 @@ Error Win32FileSystem::fsync_dir(const std::string &path) {
     return Error();
 }
 
-Error Win32FileSystem::rename_replace(const std::string &from, const std::string &to) {
-    const std::wstring wf = normalize_wide(from);
-    const std::wstring wt = normalize_wide(to);
-    if (!MoveFileExW(wf.c_str(), wt.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
-        return win32_error(GetLastError(), "rename failed", to);
-    }
-    return Error();
-}
-
 Error Win32FileSystem::create_exclusive(const std::string &path, const std::string &bytes) {
     const std::wstring w = normalize_wide(path);
     HANDLE h = CreateFileW(w.c_str(), GENERIC_WRITE, 0, 0, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, 0);
@@ -244,6 +243,8 @@ Error Win32FileSystem::create_exclusive(const std::string &path, const std::stri
     }
     Error e = write_all(h, path, bytes);
     CloseHandle(h);
+    // Do not leave a half-written file behind: as a lock it would block every later write.
+    if (!e.ok()) DeleteFileW(w.c_str());
     return e;
 }
 
@@ -254,6 +255,17 @@ Error Win32FileSystem::remove_file(const std::string &path) {
         if (err == ERROR_FILE_NOT_FOUND || err == ERROR_PATH_NOT_FOUND) return Error();
         return win32_error(err, "delete failed", path);
     }
+    return Error();
+}
+
+Error Win32FileSystem::real_path(const std::string &path, std::string *out) {
+    const std::wstring w = normalize_wide(path);
+    const DWORD need = GetFullPathNameW(w.c_str(), 0, 0, 0);
+    if (need == 0) return win32_error(GetLastError(), "full path failed", path);
+    std::vector<wchar_t> buf(need);
+    const DWORD got = GetFullPathNameW(w.c_str(), need, &buf[0], 0);
+    if (got == 0 || got >= need) return win32_error(GetLastError(), "full path failed", path);
+    *out = from_wide(std::wstring(&buf[0], got));
     return Error();
 }
 

@@ -84,7 +84,7 @@ bool pb_next_field(const std::string &data, size_t *pos, PbField *field) {
     } else if (f.wire_type == 2) {
         uint32_t len = 0;
         if (!pb_read_varint(data, &p, &len)) return false;
-        if (p + len > data.size()) return false;
+        if (len > data.size() - p) return false; // p + len would wrap where size_t is 32-bit
         f.bytes = data.substr(p, len);
         p += len;
     } else {

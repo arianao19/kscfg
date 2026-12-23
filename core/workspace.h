@@ -66,8 +66,9 @@ public:
     Error set_led(int profile, int indicator, const std::string &func, bool has_rgb,
                   int r, int g, int b);
     Error patch_setting(const std::string &key, const std::string &value);
-    Error undo_layout(int profile);
-    Error redo_layout(int profile);
+    // One step per user action, layout and lighting together.
+    Error undo(int profile);
+    Error redo(int profile);
     Error apply_preset(int profile, const std::string &preset_id);
     Error reload_profile(int profile);
     Error reload_settings();
@@ -79,6 +80,7 @@ public:
     bool profile_dirty(int profile) const;
     bool settings_dirty() const { return settings_session_.dirty(); }
     bool any_dirty(int profile) const;
+    bool has_unsaved() const; // any profile, or settings
     ValidationReport validation(int profile) const;
     std::vector<FileChange> plan(int profile) const;
     int changed_line_count(int profile) const;
@@ -94,18 +96,25 @@ public:
     static std::string settings_rel_path() { return "settings/settings.txt"; }
 
 private:
+    struct UndoStep {
+        bool layout;
+        bool led;
+        UndoStep() : layout(false), led(false) {}
+    };
     struct ProfileState {
         bool loaded;
         bool layout_exists;
-        bool led_exists;
+        bool led_on_disk;
         Adv360Layout layout;
         Adv360LedFile led;
         EditSession layout_session;
         EditSession led_session;
+        std::vector<UndoStep> undo;
+        std::vector<UndoStep> redo;
         ValidationReport layout_report;
         ValidationReport led_report;
 
-        ProfileState() : loaded(false), layout_exists(false), led_exists(false) {}
+        ProfileState() : loaded(false), layout_exists(false), led_on_disk(false) {}
     };
 
     FileSystem *fs_;
@@ -117,7 +126,12 @@ private:
 
     ProfileState *state(int profile);
     const ProfileState *state(int profile) const;
+    static bool has_led(const ProfileState &st);
     void revalidate(ProfileState *st);
+    void reparse(ProfileState *st);
+    void commit(ProfileState *st, const std::string &layout, const std::string &led);
+    Error step_history(int profile, bool undo);
+    Error load_draft_from(int profile, const std::string &dir);
 };
 
 } // namespace kinesis

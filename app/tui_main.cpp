@@ -40,6 +40,7 @@ public:
         raw.c_iflag &= static_cast<tcflag_t>(~(IXON | ICRNL));
         raw.c_cc[VMIN] = 0;
         raw.c_cc[VTIME] = 0;
+        raw.c_cc[VSUSP] = _POSIX_VDISABLE; // Ctrl-Z would leave the shell in raw mode
         if (tcsetattr(STDIN_FILENO, TCSANOW, &raw) != 0) return false;
         active_ = true;
         const char *enter_seq = "\x1b[?1049h\x1b[?25l";
@@ -121,7 +122,13 @@ bool read_key(TuiKey *out, bool *ctrl_c) {
             else if (code == 'B') *out = TuiKey::special(TuiKey::DOWN);
             else if (code == 'C') *out = TuiKey::special(TuiKey::RIGHT);
             else if (code == 'D') *out = TuiKey::special(TuiKey::LEFT);
-            else *out = TuiKey::special(TuiKey::ESC);
+            else {
+                // Swallow the rest (F5 is ESC [ 1 5 ~), or its digits would act as commands.
+                while (next == '[' && (code < 0x40 || code > 0x7e) && wait_input(40) &&
+                       read_byte(&code)) {
+                }
+                *out = TuiKey::special(TuiKey::ESC);
+            }
             return true;
         }
         *out = TuiKey::special(TuiKey::ESC);
@@ -234,6 +241,8 @@ int main(int argc, char **argv) {
 
     std::signal(SIGINT, on_signal);
     std::signal(SIGTERM, on_signal);
+    std::signal(SIGHUP, on_signal);
+    std::signal(SIGQUIT, on_signal);
 
     TerminalGuard term;
     if (!term.enter()) {

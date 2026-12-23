@@ -47,6 +47,7 @@ GUI_BIN := $(BUILD_DIR)/kscfg-gui
 check-cli: $(CLI_BIN)
 	sh tests/cli_smoke.sh
 	sh tests/readonly_smoke.sh
+	sh tests/cli_safety_smoke.sh
 
 check-emulation: $(CLI_BIN) $(GUI_BIN)
 	sh tests/emulation_smoke.sh

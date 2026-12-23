@@ -20,14 +20,14 @@ the keyboard instead).
   file is overwritten in place (same method as the official SmartSet app, the only one the
   firmware is known to accept), flushed, read back and byte-verified. No temp files are created
   on the v-Drive.
-- If a device write fails, files already written in that cycle are put back from memory and
-  the backup path is reported. No network, no telemetry, no elevation, no firmware flashing.
+- If any step after the first device write fails (write, flush or read-back), the original files
+  are put back from memory and the backup path is reported; the message says so if that failed. No network, no telemetry, no elevation, no firmware flashing.
 - The GUI, TUI and CLI can be open at the same time. Only one of them writes at a time
   (`write.lock` in app-data), and a write is refused if the device file changed since it was
   loaded; reload and apply the edit again.
 - If the app is killed mid-write, the lock stays. It is cleared automatically only when its
   own write had finished; otherwise you are told the last phase and backup, and can clear it
-  with `kscfg-cli unlock --yes`, `L` in the TUI, or the GUI prompt once no other window is
+  with `kscfg-cli unlock --yes`, `L` then `y` in the TUI, or the GUI prompt once no other window is
   writing.
 - Never modify an in-use keyboard configuration unless you have reviewed the diff and are
   prepared to reload/verify on the device.
@@ -60,6 +60,7 @@ and checksums.
 Other commands: `set-taphold`, `set-macro`, `disable`, `disable-macro`, `set-led`,
 `presets`, `preset`, `backups`, `restore`, `export`, `import`, `eject`. `set-setting` always
 refuses: settings.txt is read-only, change the profile or lock on the keyboard instead.
+Unknown options are refused, and `--dry-run` only works with commands that edit.
 Run `./build/kscfg-cli --help`.
 
 ## TUI quick start
@@ -67,7 +68,7 @@ Run `./build/kscfg-cli --help`.
 `./build/kscfg-tui [--source DIR]`: keyboard-first: arrows/j/k select key, p/P or Left/Right
 profile (0 factory read-only..9), Tab/1-5 layer, Enter searchable action picker, x disable,
 t/m/i/g tap-hold/macro/LED/settings prompts, `/` jump, c presets, b backups, E/I export/import,
-u/r undo/redo, w review/confirm/write, f reload from disk, v validation, ? help, q quit.
+u/r undo/redo (layout and LED), w review/confirm/write (j/k scroll the diff), f reload from disk, v validation, ? help, q quit.
 Works on POSIX terminals (termios/ANSI) and Windows XP+ consoles (Win32 console API).
 
 ## GUI quick start

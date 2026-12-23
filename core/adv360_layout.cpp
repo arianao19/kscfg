@@ -9,21 +9,6 @@ namespace kinesis {
 
 namespace {
 
-bool parse_uint_bounded(const std::string &s, size_t begin, size_t end, int min_v, int max_v,
-                        int *out) {
-    if (begin >= end) return false;
-    int v = 0;
-    for (size_t i = begin; i < end; ++i) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c < '0' || c > '9') return false;
-        if (v > 100000) return false;
-        v = v * 10 + (c - '0');
-    }
-    if (v < min_v || v > max_v) return false;
-    *out = v;
-    return true;
-}
-
 bool is_nonempty_no_brackets(const std::string &s) {
     if (s.empty()) return false;
     return s.find_first_of("[]") == std::string::npos;
@@ -60,7 +45,6 @@ Adv360Layout::Adv360Layout() {}
 
 Adv360Layout Adv360Layout::parse(const std::string &bytes) {
     Adv360Layout layout;
-    layout.source_bytes_ = bytes;
     layout.doc_ = LineDocument::parse(bytes);
     layout.rebuild_from_doc();
     return layout;
@@ -88,16 +72,21 @@ Adv360Entry Adv360Layout::parse_entry(const std::string &text_in) const {
         e.kind = ADV360_ENTRY_BLANK;
         return e;
     }
+    e.kind = ADV360_ENTRY_UNPARSED;
     if (t[0] == '*') {
         e.disabled = true;
-        std::string rest = ascii_trim(t.substr(1));
-        Adv360Entry inner = parse_entry(rest);
-        inner.disabled = true;
-        return inner;
+        const size_t body = t.find_first_not_of("* \t");
+        if (body == std::string::npos) {
+            e.kind = ADV360_ENTRY_BLANK;
+            return e;
+        }
+        t = t.substr(body);
     }
 
     int layer = adv360_layer_from_header(t);
     if (layer >= 0) {
+        // The official loader only accepts a header that starts with '<', so "*<base>" is text.
+        if (e.disabled) return e;
         e.kind = ADV360_ENTRY_HEADER;
         e.layer = layer;
         return e;
@@ -127,7 +116,6 @@ Adv360Entry Adv360Layout::parse_entry(const std::string &text_in) const {
         return e;
     }
 
-    e.kind = ADV360_ENTRY_UNPARSED;
     return e;
 }
 
@@ -164,8 +152,8 @@ bool adv360_parse_taphold_text(const std::string &text, Adv360TapHold *out) {
     std::string prefix = ascii_lower(th_body.substr(0, 3));
     if (prefix != "t&h") return false;
     int ms = 0;
-    if (!parse_uint_bounded(th_body, 3, th_body.size(), ADV360_TAPHOLD_MS_MIN,
-                            ADV360_TAPHOLD_MS_MAX, &ms)) {
+    if (!parse_uint(th_body.substr(3), &ms) || ms < ADV360_TAPHOLD_MS_MIN ||
+        ms > ADV360_TAPHOLD_MS_MAX) {
         return false;
     }
     th.ms = ms;
@@ -241,16 +229,7 @@ std::string adv360_format_taphold(const std::string &position, const std::string
     // Caller validates range; clamp is deliberately absent so a bad caller cannot silently
     // produce a different binding.
     std::string out = "[" + position + "]>[" + tap + "][t&h";
-    // Avoid std::ostringstream/iostreams; format decimal manually.
-    int v = ms;
-    if (v < 0) v = 0;
-    char digits[16];
-    int n = 0;
-    do {
-        digits[n++] = static_cast<char>('0' + (v % 10));
-        v /= 10;
-    } while (v > 0 && n < static_cast<int>(sizeof(digits)));
-    while (n > 0) out.push_back(digits[--n]);
+    out += format_uint(ms < 0 ? 0 : ms);
     out += "][" + hold + "]";
     return out;
 }
@@ -277,29 +256,40 @@ bool Adv360Layout::find_layer_header(int layer, size_t *header_index) const {
     return false;
 }
 
-bool Adv360Layout::find_effective_binding(int layer, const std::string &position,
-                                          size_t *line_index) const {
-    const std::string want = ascii_lower(position);
+std::vector<size_t> Adv360Layout::active_lines(int layer, bool macros, const std::string &key,
+                                               const std::string &cotrigger) const {
+    const std::string want = ascii_lower(key);
+    const std::string want_co = ascii_lower(cotrigger);
+    std::vector<size_t> out;
     int current = -1;
-    bool found = false;
-    size_t found_idx = 0;
     for (size_t i = 0; i < lines_.size(); ++i) {
         const Adv360Entry &e = lines_[i].entry;
-        if (e.kind == ADV360_ENTRY_HEADER) {
-            current = e.layer;
-            continue;
-        }
-        if (current != layer) continue;
-        if (e.disabled) continue;
-        if (e.kind == ADV360_ENTRY_REMAP || e.kind == ADV360_ENTRY_TAPHOLD) {
-            if (ascii_lower(e.position) == want) {
-                found = true;
-                found_idx = i;
+        if (e.kind == ADV360_ENTRY_HEADER) current = e.layer;
+        if (current != layer || e.disabled) continue;
+        if (macros) {
+            if (e.kind == ADV360_ENTRY_MACRO && ascii_lower(e.macro.trigger) == want &&
+                ascii_lower(e.macro.cotrigger) == want_co) {
+                out.push_back(i);
             }
+        } else if (e.kind == ADV360_ENTRY_REMAP || e.kind == ADV360_ENTRY_TAPHOLD) {
+            if (ascii_lower(e.position) == want) out.push_back(i);
         }
     }
-    if (found && line_index) *line_index = found_idx;
-    return found;
+    return out;
+}
+
+bool Adv360Layout::find_effective_binding(int layer, const std::string &position,
+                                          size_t *line_index) const {
+    const std::vector<size_t> found = active_lines(layer, false, position, "");
+    if (found.empty()) return false;
+    if (line_index) *line_index = found.back();
+    return true;
+}
+
+// Every active line, so an older duplicate cannot take over (the last line wins).
+void Adv360Layout::disable_lines(const std::vector<size_t> &indexes) {
+    for (size_t i = 0; i < indexes.size(); ++i) doc_.prepend_to_line_text(indexes[i], "*");
+    rebuild_from_doc();
 }
 
 Error Adv360Layout::append_in_layer(int layer, const std::string &text) {
@@ -399,26 +389,9 @@ Error Adv360Layout::set_macro(int layer, const std::string &trigger,
     const std::string line_text = adv360_format_macro(
         ascii_lower(trigger), ascii_lower(cotrigger), tokens);
 
-    const std::string want_trigger = ascii_lower(trigger);
-    const std::string want_co = ascii_lower(cotrigger);
-    int current = -1;
-    size_t found = lines_.size();
-    bool exists = false;
-    for (size_t i = 0; i < lines_.size(); ++i) {
-        const Adv360Entry &e = lines_[i].entry;
-        if (e.kind == ADV360_ENTRY_HEADER) {
-            current = e.layer;
-            continue;
-        }
-        if (current != layer || e.disabled || e.kind != ADV360_ENTRY_MACRO) continue;
-        std::string co = e.macro.has_cotrigger ? ascii_lower(e.macro.cotrigger) : std::string();
-        if (ascii_lower(e.macro.trigger) == want_trigger && co == want_co) {
-            exists = true;
-            found = i;
-        }
-    }
-    if (exists) {
-        doc_.replace_line_text(found, line_text);
+    const std::vector<size_t> found = active_lines(layer, true, trigger, cotrigger);
+    if (!found.empty()) {
+        doc_.replace_line_text(found.back(), line_text);
         rebuild_from_doc();
         return Error();
     }
@@ -429,12 +402,11 @@ Error Adv360Layout::disable_binding(int layer, const std::string &position) {
     if (layer < 0 || layer >= ADV360_LAYER_COUNT) {
         return make_error(ERR_INVALID_ARGUMENT, "invalid layer");
     }
-    size_t idx = 0;
-    if (!find_effective_binding(layer, position, &idx)) {
+    const std::vector<size_t> found = active_lines(layer, false, position, "");
+    if (found.empty()) {
         return make_error(ERR_NOT_FOUND, "no enabled binding for position", 0, position);
     }
-    doc_.prepend_to_line_text(idx, "*");
-    rebuild_from_doc();
+    disable_lines(found);
     return Error();
 }
 
@@ -443,27 +415,9 @@ Error Adv360Layout::disable_macro(int layer, const std::string &trigger,
     if (layer < 0 || layer >= ADV360_LAYER_COUNT) {
         return make_error(ERR_INVALID_ARGUMENT, "invalid layer");
     }
-    const std::string want_trigger = ascii_lower(trigger);
-    const std::string want_co = ascii_lower(cotrigger);
-    int current = -1;
-    size_t found = lines_.size();
-    bool exists = false;
-    for (size_t i = 0; i < lines_.size(); ++i) {
-        const Adv360Entry &e = lines_[i].entry;
-        if (e.kind == ADV360_ENTRY_HEADER) {
-            current = e.layer;
-            continue;
-        }
-        if (current != layer || e.disabled || e.kind != ADV360_ENTRY_MACRO) continue;
-        std::string co = e.macro.has_cotrigger ? ascii_lower(e.macro.cotrigger) : std::string();
-        if (ascii_lower(e.macro.trigger) == want_trigger && co == want_co) {
-            exists = true;
-            found = i;
-        }
-    }
-    if (!exists) return make_error(ERR_NOT_FOUND, "no enabled macro for trigger", 0, trigger);
-    doc_.prepend_to_line_text(found, "*");
-    rebuild_from_doc();
+    const std::vector<size_t> found = active_lines(layer, true, trigger, cotrigger);
+    if (found.empty()) return make_error(ERR_NOT_FOUND, "no enabled macro for trigger", 0, trigger);
+    disable_lines(found);
     return Error();
 }
 

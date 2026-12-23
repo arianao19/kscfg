@@ -147,7 +147,7 @@ TEST(transaction_writes_in_place_without_temp_files) {
     }
 }
 
-TEST(transaction_readback_mismatch_is_failure_with_backup) {
+TEST(transaction_readback_mismatch_restores_original) {
     FakeFileSystem fs;
     TransactionRequest req = make_request(fs);
     fs.corrupt_read_once_path = "/dev/layouts/layout1.txt";
@@ -156,7 +156,8 @@ TEST(transaction_readback_mismatch_is_failure_with_backup) {
     TransactionEngine engine(&fs);
     Error e = engine.execute(req, 0);
     CHECK(!e.ok());
-    CHECK_EQ_STR(fs.get_file("/dev/layouts/layout1.txt"), "new-layout\r\n");
+    CHECK(e.message.find("put back") != std::string::npos);
+    CHECK_EQ_STR(fs.get_file("/dev/layouts/layout1.txt"), "old-layout\r\n");
     CHECK(fs.has_file("/app/backups/2026-12-20T10-00-00/layouts/layout1.txt"));
     CHECK(!fs.has_file("/app/write.lock"));
     const std::string journal = fs.get_file("/app/write.journal");
@@ -164,17 +165,53 @@ TEST(transaction_readback_mismatch_is_failure_with_backup) {
     CHECK(journal.find("detail=readback") != std::string::npos);
 }
 
-TEST(transaction_dir_fsync_failure_reports_error_and_keeps_backup) {
+TEST(transaction_dir_fsync_failure_restores_original_and_keeps_backup) {
     FakeFileSystem fs;
     TransactionRequest req = make_request(fs);
     fs.fail_next(FakeFileSystem::OP_FSYNC_DIR, "/dev/layouts");
     TransactionEngine engine(&fs);
     Error e = engine.execute(req, 0);
     CHECK(!e.ok());
+    CHECK_EQ_STR(fs.get_file("/dev/layouts/layout1.txt"), "old-layout\r\n");
     CHECK(fs.has_file("/app/backups/2026-12-20T10-00-00/layouts/layout1.txt"));
     CHECK(!fs.has_file("/app/write.lock"));
     const std::string journal = fs.get_file("/app/write.journal");
     CHECK(journal.find("detail=dir-fsync") != std::string::npos);
+}
+
+TEST(transaction_says_so_when_the_original_cannot_be_put_back) {
+    FakeFileSystem fs;
+    TransactionRequest req = make_request(fs);
+    // Drive pulled out mid-write: the write fails, and so does putting the old bytes back.
+    fs.fail_next(FakeFileSystem::OP_WRITE, "/dev/layouts/layout1.txt");
+    fs.fail_next(FakeFileSystem::OP_WRITE, "/dev/layouts/layout1.txt");
+    TransactionEngine engine(&fs);
+    Error e = engine.execute(req, 0);
+    CHECK(e.message.find("could NOT be put back") != std::string::npos);
+    CHECK(e.detail.find("backup=/app/backups/2026-12-20T10-00-00") != std::string::npos);
+    CHECK(fs.get_file("/app/write.journal").find("detail=write rollback-failed") != std::string::npos);
+}
+
+TEST(transaction_checks_the_base_again_under_the_lock) {
+    FakeFileSystem fs;
+    TransactionRequest req = make_request(fs);
+    req.changes[0] = FileChange("layouts/layout1.txt", "new\n", "what the editor loaded\n");
+    TransactionEngine engine(&fs);
+    CHECK_EQ_INT(engine.execute(req, 0).code, ERR_CONFLICT);
+    CHECK_EQ_STR(fs.get_file("/dev/layouts/layout1.txt"), "old-layout\r\n");
+    CHECK(!fs.has_file("/app/write.lock"));
+}
+
+TEST(transaction_failure_before_writing_is_not_an_interrupted_write) {
+    FakeFileSystem fs;
+    TransactionRequest req = make_request(fs);
+    fs.fail_next(FakeFileSystem::OP_WRITE, "/app/backups");
+    TransactionEngine engine(&fs);
+    CHECK(!engine.execute(req, 0).ok());
+    JournalInfo info;
+    CHECK(inspect_transaction_state(&fs, "/app", &info).ok());
+    CHECK(info.failed());
+    CHECK(!info.interrupted());
 }
 
 TEST(transaction_rejects_unsafe_and_duplicate_paths_before_lock) {
@@ -286,4 +323,13 @@ TEST(transaction_progress_observer_and_cancel_before_write) {
     bool saw_written = false;
     for (size_t i = 0; i < obs2.phases.size(); ++i) if (obs2.phases[i] == "written") saw_written = true;
     CHECK(saw_written);
+}
+
+TEST(transaction_busy_file_is_not_reported_as_a_held_lock) {
+    FakeFileSystem fs;
+    TransactionRequest req = make_request(fs);
+    fs.fail_next(FakeFileSystem::OP_WRITE, "/dev/layouts/layout1.txt", ERR_BUSY);
+    TransactionEngine engine(&fs);
+    CHECK_EQ_INT(engine.execute(req, 0).code, ERR_IO);
+    CHECK_EQ_STR(fs.get_file("/dev/layouts/layout1.txt"), "old-layout\r\n");
 }

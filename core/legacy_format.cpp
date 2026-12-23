@@ -419,10 +419,8 @@ Error LegacyLayout::set_taphold(int layer, const std::string &position, const st
     if (ms < 1 || ms > 999) return make_error(ERR_INVALID_ARGUMENT, "tap-and-hold ms must be 1..999");
     e = check_taphold_rules(layer, position);
     if (!e.ok()) return e;
-    std::string digits;
-    for (int v = ms; v > 0; v /= 10) digits.insert(digits.begin(), static_cast<char>('0' + v % 10));
     const std::string text = line_prefix(layer) + marked(layer, canon_position(layer, position), '[') +
-                             ">[" + canon_action(family_, tap) + "][t&h" + digits + "][" +
+                             ">[" + canon_action(family_, tap) + "][t&h" + format_uint(ms) + "][" +
                              canon_action(family_, hold) + "]";
     size_t idx = 0;
     if (find_effective_binding(layer, position, &idx)) {

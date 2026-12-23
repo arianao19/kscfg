@@ -22,9 +22,9 @@ public:
     virtual Error write_file(const std::string &path, const std::string &bytes);
     virtual Error fsync_file(const std::string &path);
     virtual Error fsync_dir(const std::string &path);
-    virtual Error rename_replace(const std::string &from, const std::string &to);
     virtual Error create_exclusive(const std::string &path, const std::string &bytes);
     virtual Error remove_file(const std::string &path);
+    virtual Error real_path(const std::string &path, std::string *out);
 };
 
 } // namespace kinesis

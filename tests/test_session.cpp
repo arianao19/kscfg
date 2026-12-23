@@ -11,10 +11,10 @@ TEST(session_apply_undo_redo_and_dirty) {
     CHECK(!s.dirty());
     CHECK(!s.can_undo());
     CHECK(!s.can_redo());
-    CHECK(s.apply("edit1\r\n").ok());
+    s.apply("edit1\r\n");
     CHECK(s.dirty());
     CHECK_EQ_INT(s.changed_line_count(), 2); // one delete + one insert
-    CHECK(s.apply("edit2\r\n").ok());
+    s.apply("edit2\r\n");
     CHECK(s.can_undo());
     CHECK(s.undo().ok());
     CHECK_EQ_STR(s.current(), "edit1\r\n");
@@ -33,7 +33,7 @@ TEST(session_apply_undo_redo_and_dirty) {
 TEST(session_noop_apply_does_not_push_history) {
     EditSession s;
     s.load("same");
-    CHECK(s.apply("same").ok());
+    s.apply("same");
     CHECK(!s.can_undo());
     CHECK(!s.dirty());
 }

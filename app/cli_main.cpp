@@ -46,10 +46,31 @@ void print_error(const Error &e) {
     std::fprintf(stderr, "\n");
 }
 
+bool in_list(const char *const *list, const std::string &name) {
+    for (size_t i = 0; list[i] != 0; ++i) if (name == list[i]) return true;
+    return false;
+}
+
+// Commands that end in a reviewed write to the keyboard files.
+bool is_edit_command(const std::string &cmd) {
+    static const char *kEdits[] = {"set-remap", "set-taphold", "set-macro", "disable",
+                                   "disable-macro", "reset", "set-pedal", "set-led", "set-setting",
+                                   "preset", "restore", "import", 0};
+    return in_list(kEdits, cmd);
+}
+
 bool parse_args(const std::vector<std::string> &argv, Args *out, std::string *err) {
-    static const char *kFlags[] = {"yes", "dry-run", "help", "all", "read-only", NULL};
+    static const char *kFlags[] = {"yes", "dry-run", "help", "read-only", 0};
+    static const char *kOptions[] = {"source", "app-data", "model", "profile", "layer", "position",
+                                     "action", "tap", "ms", "hold", "trigger", "cotrigger",
+                                     "tokens", "pedal", "indicator", "func", "rgb", "key", "value",
+                                     "id", "backup", "dest", "from", "device", 0};
     for (size_t i = 0; i < argv.size(); ++i) {
         const std::string &a = argv[i];
+        if (a.empty()) {
+            *err = "empty argument";
+            return false;
+        }
         if (a.size() > 2 && a[0] == '-' && a[1] == '-') {
             std::string name;
             std::string value;
@@ -60,19 +81,20 @@ bool parse_args(const std::vector<std::string> &argv, Args *out, std::string *er
             } else {
                 name = a.substr(2);
             }
-            bool is_flag = false;
-            for (size_t k = 0; kFlags[k] != 0; ++k) {
-                if (name == kFlags[k]) is_flag = true;
-            }
-            if (is_flag) {
-                if (!value.empty()) {
+            if (in_list(kFlags, name)) {
+                if (eq != std::string::npos) {
                     *err = "flag --" + name + " does not take a value";
                     return false;
                 }
                 out->flags.push_back(name);
             } else {
+                // A mistyped --dry-run or --read-only must never turn into a real write.
+                if (!in_list(kOptions, name)) {
+                    *err = "unknown option --" + name;
+                    return false;
+                }
                 if (eq == std::string::npos) {
-                    if (i + 1 >= argv.size()) {
+                    if (i + 1 >= argv.size() || argv[i + 1].compare(0, 2, "--") == 0) {
                         *err = "option --" + name + " requires a value";
                         return false;
                     }
@@ -80,6 +102,11 @@ bool parse_args(const std::vector<std::string> &argv, Args *out, std::string *er
                 }
                 out->opts[name] = value;
             }
+        } else if (a == "-h") {
+            out->flags.push_back("help");
+        } else if (a[0] == '-' || (!out->positional.empty() && out->positional[0] != "help")) {
+            *err = "unexpected argument " + a;
+            return false;
         } else {
             out->positional.push_back(a);
         }
@@ -117,9 +144,10 @@ void print_usage() {
         "Other SmartSet models: add --model advantage2|freestyle-pro|freestyle-edge|\n"
         "freestyle-edge-rgb|tko|savant-elite2 to validate, view, set-remap, set-taphold,\n"
         "set-macro, disable (remap to null), reset (back to default), disable-macro (removes the\n"
-        "macro) (--layer top|fn|keypad or 0|1; --profile defaults to\n"
+        "macro), backups, restore (--layer top|fn|keypad or 0|1, default top; --profile defaults to\n"
         "the active one). Savant Elite2: kscfg-cli set-pedal --model savant-elite2 --source DIR\n"
-        "--pedal lpedal|mpedal|rpedal|jack1..4 --tokens a,b [--yes|--dry-run]. Only the layout\n"
+        "--pedal lpedal|mpedal|rpedal|jack1..4 --tokens a,b [--yes|--dry-run]; disable --pedal P\n"
+        "clears a pedal. Only the layout\n"
         "or pedal file is written; settings and lighting stay read-only.\n"
         "\n"
         "Common edit options: --app-data DIR (default: platform config dir).\n"
@@ -339,14 +367,16 @@ int cmd_validate(const Args &args) {
     int first = only_set ? only : 1;
     int last = only_set ? only : ADV360_PROFILE_COUNT;
     int total_errors = 0;
+    int checked = 0;
     for (int p = first; p <= last; ++p) {
         Error pe = ws.load_profile(p);
         if (!pe.ok()) {
-            if (pe.code == ERR_NOT_FOUND) continue;
+            if (pe.code == ERR_NOT_FOUND && !only_set) continue;
             print_error(pe);
             ++total_errors;
             continue;
         }
+        ++checked;
         ValidationReport r = ws.validation(p);
         if (r.issues.empty()) {
             std::printf("profile %d: OK\n", p);
@@ -355,6 +385,10 @@ int cmd_validate(const Args &args) {
             for (size_t i = 0; i < r.issues.size(); ++i) print_issue(r.issues[i]);
             total_errors += r.count(SEV_ERROR);
         }
+    }
+    if (checked == 0 && total_errors == 0) {
+        std::fprintf(stderr, "error: no layout files found\n");
+        return 1;
     }
     return total_errors == 0 ? 0 : 1;
 }
@@ -370,15 +404,14 @@ void print_diff_preview(const std::string &rel, const std::string &old_bytes,
                 changes == 1 ? "" : "s");
     for (size_t i = 0; i < d.size(); ++i) {
         if (d[i].kind == DiffLine::DELETE_LINE) {
-            std::printf("- %s\n", d[i].text.c_str());
+            std::printf("- %s\n", printable(d[i].text).c_str());
         } else if (d[i].kind == DiffLine::INSERT_LINE) {
-            std::printf("+ %s\n", d[i].text.c_str());
+            std::printf("+ %s\n", printable(d[i].text).c_str());
         }
     }
 }
 
-int finish_workspace_change(const Args &args, Adv360Workspace &ws, PlatformFileSystem &fs,
-                            int work_profile);
+int finish_workspace_change(const Args &args, Adv360Workspace &ws, int work_profile);
 
 int cmd_edit(const Args &args) {
     const std::string cmd = args.positional[0];
@@ -449,10 +482,6 @@ int cmd_edit(const Args &args) {
             std::fprintf(stderr, "error: --rgb expects R,G,B in 0..255\n");
             return 2;
         }
-        if (!has_rgb && func != "batt" && func != "null" && func != "game") {
-            std::fprintf(stderr, "error: --rgb is required for this LED function\n");
-            return 2;
-        }
         e = ws.set_led(profile, indicator - 1, func, has_rgb, r, g, b);
     } else if (cmd == "set-setting") {
         if (!args.has_opt("key") || !args.has_opt("value")) {
@@ -471,12 +500,12 @@ int cmd_edit(const Args &args) {
     }
 
     const int work_profile = (cmd == "set-setting") ? 0 : profile;
-    return finish_workspace_change(args, ws, fs, work_profile);
+    return finish_workspace_change(args, ws, work_profile);
 }
 
-int finish_workspace_change(const Args &args, Adv360Workspace &ws, PlatformFileSystem &fs,
-                            int work_profile) {
-    ValidationReport report = ws.validation(work_profile);
+// Shows issues and the full diff, then asks. Returns -1 to go ahead, else the exit code.
+int review_change(const Args &args, const ValidationReport &report,
+                  const std::vector<FileChange> &changes, int changed, const std::string &note) {
     if (report.has_errors()) {
         std::fprintf(stderr, "validation errors block write:\n");
         for (size_t i = 0; i < report.issues.size(); ++i) {
@@ -490,58 +519,54 @@ int finish_workspace_change(const Args &args, Adv360Workspace &ws, PlatformFileS
             if (report.issues[i].severity == SEV_WARNING) print_issue(report.issues[i]);
         }
     }
-
-    std::vector<FileChange> changes = ws.plan(work_profile);
     if (changes.empty()) {
         std::fprintf(stderr, "no changes to write\n");
         return 1;
     }
-    const int changed = ws.changed_line_count(work_profile);
     std::printf("plan: %d changed line%s\n", changed, changed == 1 ? "" : "s");
     for (size_t i = 0; i < changes.size(); ++i) {
-        std::string old_bytes;
-        Error re = fs.read_file(ws.device_root() + "/" + changes[i].rel_path, &old_bytes);
-        if (!re.ok()) old_bytes.clear();
-        print_diff_preview(changes[i].rel_path, old_bytes, changes[i].new_bytes);
+        print_diff_preview(changes[i].rel_path, changes[i].base_bytes, changes[i].new_bytes);
     }
-
+    if (!note.empty()) std::printf("%s\n", note.c_str());
     if (args.has_flag("dry-run")) return 0;
-
-    bool confirmed = args.has_flag("yes");
-    if (!confirmed) {
-        if (platform_stdin_is_tty()) {
-            std::printf("Apply these changes? [y/N] ");
-            std::fflush(stdout);
-            char line[32];
-            if (!std::fgets(line, sizeof(line), stdin) ||
-                (line[0] != 'y' && line[0] != 'Y')) {
-                std::printf("cancelled; nothing written\n");
-                return 1;
-            }
-            confirmed = true;
-        } else {
-            std::fprintf(stderr, "error: confirmation required; re-run with --yes\n");
-            return 2;
-        }
+    if (args.has_flag("yes")) return -1;
+    if (!platform_stdin_is_tty()) {
+        std::fprintf(stderr, "error: confirmation required; re-run with --yes\n");
+        return 2;
     }
-    if (!confirmed) return 2;
-
-    TransactionResult res;
-    Error e = ws.apply(work_profile, platform_timestamp_now(), &res);
-    if (!e.ok()) {
-        print_error(e);
+    std::printf("Apply these changes? [y/N] ");
+    std::fflush(stdout);
+    char line[32];
+    if (!std::fgets(line, sizeof(line), stdin) || (line[0] != 'y' && line[0] != 'Y')) {
+        std::printf("cancelled; nothing written\n");
         return 1;
     }
+    return -1;
+}
+
+int report_written(const Error &e, const TransactionResult &res, const std::string &reload) {
+    if (!e.ok()) { print_error(e); return 1; }
     std::printf("written: %d file%s\n", static_cast<int>(res.written.size()),
                 res.written.size() == 1 ? "" : "s");
-    for (size_t i = 0; i < res.written.size(); ++i) {
-        std::printf("  %s\n", res.written[i].c_str());
-    }
-    std::printf("backup: %s\n", res.backup_dir.c_str());
-    std::printf("%s\n", adv360_smartset_descriptor().reload_instruction.c_str());
+    for (size_t i = 0; i < res.written.size(); ++i) std::printf("  %s\n", res.written[i].c_str());
+    std::printf("backup: %s\n%s\n", res.backup_dir.c_str(), reload.c_str());
     return 0;
 }
 
+int finish_workspace_change(const Args &args, Adv360Workspace &ws, int work_profile) {
+    const int rc = review_change(args, ws.validation(work_profile), ws.plan(work_profile),
+                                 ws.changed_line_count(work_profile), "");
+    if (rc >= 0) return rc;
+    TransactionResult res;
+    const Error e = ws.apply(work_profile, platform_timestamp_now(), &res);
+    return report_written(e, res, adv360_smartset_descriptor().reload_instruction);
+}
+
+int print_backups(const std::vector<std::string> &backups) {
+    if (backups.empty()) std::printf("no backups\n");
+    for (size_t i = 0; i < backups.size(); ++i) std::printf("%s\n", backups[i].c_str());
+    return 0;
+}
 
 int legacy_layer(const std::string &s, int *out) {
     const std::string v = ascii_lower(ascii_trim(s));
@@ -557,11 +582,11 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
         return 2;
     }
     PlatformFileSystem fs;
-    const std::string app = args.has_opt("app-data") ? args.opt("app-data")
-                                                     : platform_app_data_dir("kscfg");
     LegacyWorkspace ws;
-    Error e = LegacyWorkspace::open(&fs, args.opt("source"), app, args.opt("model"), &ws);
+    Error e = LegacyWorkspace::open(&fs, args.opt("source"), app_data_from(args), args.opt("model"),
+                                    &ws);
     if (!e.ok()) { print_error(e); return 1; }
+    if (cmd == "backups") return print_backups(ws.list_backups());
     int profile = ws.active_profile();
     if (args.has_opt("profile") && (!parse_uint(args.opt("profile"), &profile) ||
                                     profile < ws.first_profile() || profile > ws.last_profile())) {
@@ -589,6 +614,10 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
         const int fl = ws.family_layer(layer);
         std::printf("%s profile %d layer %s\n", ws.descriptor().display_name.c_str(), profile,
                     ws.layer_label(layer).c_str());
+        if (args.has_opt("position") && !family_find_key(f, fl, args.opt("position"))) {
+            std::fprintf(stderr, "error: unknown position %s\n", args.opt("position").c_str());
+            return 2;
+        }
         for (int i = 0; i < f.key_count; ++i) {
             const FamilyKeyDef &k = f.keys[i];
             if (k.position[fl][0] == '\0') continue;
@@ -614,6 +643,8 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
         }
         if (!split_tokens(args.opt("tokens"), &tokens)) { std::fprintf(stderr, "error: --tokens required\n"); return 2; }
         e = ws.set_macro(profile, layer, args.opt("trigger"), tokens);
+    } else if (cmd == "disable" && ws.is_pedal_device()) {
+        e = ws.set_pedal(args.opt("pedal"), tokens);
     } else if (cmd == "disable") {
         e = ws.set_remap(profile, layer, args.opt("position"), "null"); // official disable
     } else if (cmd == "reset") {
@@ -625,11 +656,14 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
         }
         e = ws.reset_macro(profile, layer, args.opt("trigger"));
     } else if (cmd == "set-pedal") {
-        if (args.has_opt("tokens") && !split_tokens(args.opt("tokens"), &tokens)) {
-            std::fprintf(stderr, "error: invalid --tokens\n");
+        if (!split_tokens(args.opt("tokens"), &tokens)) {
+            std::fprintf(stderr, "error: --tokens required (use disable --pedal P to clear a pedal)\n");
             return 2;
         }
         e = ws.set_pedal(args.opt("pedal"), tokens);
+    } else if (cmd == "restore") {
+        if (!args.has_opt("backup")) { std::fprintf(stderr, "error: --backup is required\n"); return 2; }
+        e = ws.restore_backup(profile, args.opt("backup"));
     } else {
         std::fprintf(stderr, "error: %s is not available with --model %s\n", cmd.c_str(),
                      args.opt("model").c_str());
@@ -637,35 +671,15 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
     }
     if (!e.ok()) { print_error(e); return 1; }
 
-    ValidationReport report = ws.validation(profile);
-    if (report.has_errors()) {
-        std::fprintf(stderr, "validation errors block write:\n");
-        for (size_t i = 0; i < report.issues.size(); ++i) {
-            if (report.issues[i].severity == SEV_ERROR) print_issue(report.issues[i]);
-        }
-        return 1;
-    }
-    for (size_t i = 0; i < report.issues.size(); ++i) {
-        if (report.issues[i].severity == SEV_WARNING) print_issue(report.issues[i]);
-    }
-    std::vector<FileChange> changes = ws.plan(profile);
-    if (changes.empty()) { std::fprintf(stderr, "no changes to write\n"); return 1; }
-    const int changed = ws.changed_line_count(profile);
-    std::printf("plan: %d changed line%s\n", changed, changed == 1 ? "" : "s");
-    print_diff_preview(changes[0].rel_path, ws.layout_session(profile).base(), changes[0].new_bytes);
-    std::printf("note: %s file format from the official SmartSet app; not yet tested on this "
-                "hardware by the community.\n", ws.descriptor().display_name.c_str());
-    if (args.has_flag("dry-run")) return 0;
-    if (!args.has_flag("yes")) {
-        std::fprintf(stderr, "error: confirmation required; re-run with --yes\n");
-        return 2;
-    }
+    const int rc = review_change(args, ws.validation(profile), ws.plan(profile),
+                                 ws.changed_line_count(profile),
+                                 "note: " + ws.descriptor().display_name + " file format from the "
+                                 "official SmartSet app; not yet tested on this hardware by the "
+                                 "community.");
+    if (rc >= 0) return rc;
     TransactionResult res;
     e = ws.apply(profile, platform_timestamp_now(), &res);
-    if (!e.ok()) { print_error(e); return 1; }
-    std::printf("written: %s\nbackup: %s\n%s\n", changes[0].rel_path.c_str(), res.backup_dir.c_str(),
-                ws.descriptor().reload_instruction.c_str());
-    return 0;
+    return report_written(e, res, ws.descriptor().reload_instruction);
 }
 
 int cmd_presets() {
@@ -692,7 +706,7 @@ int cmd_preset(const Args &args) {
     if (!e.ok()) { print_error(e); return 1; }
     e = ws.apply_preset(profile, args.opt("id"));
     if (!e.ok()) { print_error(e); return 1; }
-    return finish_workspace_change(args, ws, fs, profile);
+    return finish_workspace_change(args, ws, profile);
 }
 
 int cmd_backups(const Args &args) {
@@ -702,13 +716,7 @@ int cmd_backups(const Args &args) {
     Adv360Workspace ws;
     Error e = Adv360Workspace::open(&fs, source, app_data_from(args), &ws);
     if (!e.ok()) { print_error(e); return 1; }
-    std::vector<std::string> backups = ws.list_backups();
-    if (backups.empty()) {
-        std::printf("no backups\n");
-        return 0;
-    }
-    for (size_t i = 0; i < backups.size(); ++i) std::printf("%s\n", backups[i].c_str());
-    return 0;
+    return print_backups(ws.list_backups());
 }
 
 int cmd_restore(const Args &args) {
@@ -726,7 +734,7 @@ int cmd_restore(const Args &args) {
     if (!e.ok()) { print_error(e); return 1; }
     e = ws.restore_backup(profile, args.opt("backup"));
     if (!e.ok()) { print_error(e); return 1; }
-    return finish_workspace_change(args, ws, fs, profile);
+    return finish_workspace_change(args, ws, profile);
 }
 
 int cmd_export(const Args &args) {
@@ -765,7 +773,7 @@ int cmd_import(const Args &args) {
     if (!e.ok()) { print_error(e); return 1; }
     e = ws.import_snapshot(profile, args.opt("from"));
     if (!e.ok()) { print_error(e); return 1; }
-    return finish_workspace_change(args, ws, fs, profile);
+    return finish_workspace_change(args, ws, profile);
 }
 
 int cmd_eject(const Args &args) {
@@ -861,12 +869,11 @@ int main(int argc, char **argv) {
         return 0;
     }
     const std::string cmd = args.positional[0];
-    if (args.has_flag("read-only") &&
-        (cmd == "set-remap" || cmd == "set-taphold" || cmd == "set-macro" ||
-         cmd == "disable" || cmd == "disable-macro" || cmd == "set-led" ||
-         cmd == "set-setting" || cmd == "preset" || cmd == "restore" ||
-         cmd == "import" || cmd == "eject" || cmd == "unlock" || cmd == "set-pedal" ||
-         cmd == "reset")) {
+    if (args.has_flag("dry-run") && !is_edit_command(cmd)) {
+        std::fprintf(stderr, "error: %s does not support --dry-run\n", cmd.c_str());
+        return 2;
+    }
+    if (args.has_flag("read-only") && (is_edit_command(cmd) || cmd == "eject" || cmd == "unlock")) {
         std::fprintf(stderr, "error: --read-only forbids mutating command %s\n", cmd.c_str());
         return 2;
     }

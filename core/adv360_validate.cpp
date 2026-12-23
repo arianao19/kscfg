@@ -40,16 +40,7 @@ void ValidationReport::add(ValidationSeverity severity, const std::string &code,
 namespace {
 
 bool digits_value(const std::string &s, int min_v, int max_v, int *out) {
-    if (s.empty()) return false;
-    int v = 0;
-    for (size_t i = 0; i < s.size(); ++i) {
-        if (s[i] < '0' || s[i] > '9') return false;
-        if (v > 100000) return false;
-        v = v * 10 + (s[i] - '0');
-    }
-    if (v < min_v || v > max_v) return false;
-    if (out) *out = v;
-    return true;
+    return parse_uint(s, out) && *out >= min_v && *out <= max_v;
 }
 
 bool is_known_trigger(const std::string &tok) {

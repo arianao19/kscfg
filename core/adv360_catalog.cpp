@@ -32,6 +32,24 @@ std::string ascii_trim(const std::string &s) {
     return s.substr(begin, end - begin);
 }
 
+std::string printable(const std::string &s) {
+    std::string out = s;
+    for (size_t i = 0; i < out.size(); ++i) {
+        const unsigned char c = static_cast<unsigned char>(out[i]);
+        if (c < 32 || c == 127) out[i] = '?';
+    }
+    return out;
+}
+
+std::string format_uint(int value) {
+    std::string out;
+    do {
+        out.insert(out.begin(), static_cast<char>('0' + value % 10));
+        value /= 10;
+    } while (value > 0);
+    return out;
+}
+
 bool parse_uint(const std::string &s, int *out) {
     if (s.empty()) return false;
     int v = 0;

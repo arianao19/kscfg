@@ -83,6 +83,10 @@ const int ADV360_MACRO_REPEAT_MAX = 9;
 
 std::string ascii_lower(const std::string &s);
 std::string ascii_trim(const std::string &s);
+// File text made safe for a terminal: control bytes (escape sequences) become '?'.
+std::string printable(const std::string &s);
+// Decimal text of a non-negative value.
+std::string format_uint(int value);
 // Digits only, at most 6 of them.
 bool parse_uint(const std::string &s, int *out);
 // "R,G,B", each 0..255.

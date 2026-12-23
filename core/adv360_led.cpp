@@ -7,34 +7,6 @@ namespace kinesis {
 
 namespace {
 
-std::string format_uint(int value) {
-    if (value < 0) return std::string();
-    char digits[16];
-    int n = 0;
-    int v = value;
-    do {
-        digits[n++] = static_cast<char>('0' + (v % 10));
-        v /= 10;
-    } while (v > 0 && n < static_cast<int>(sizeof(digits)));
-    std::string out;
-    while (n > 0) out.push_back(digits[--n]);
-    return out;
-}
-
-bool parse_int_bounded(const std::string &s, int min_v, int max_v, int *out) {
-    if (s.empty()) return false;
-    int v = 0;
-    for (size_t i = 0; i < s.size(); ++i) {
-        unsigned char c = static_cast<unsigned char>(s[i]);
-        if (c < '0' || c > '9') return false;
-        if (v > 100000) return false;
-        v = v * 10 + (c - '0');
-    }
-    if (v < min_v || v > max_v) return false;
-    *out = v;
-    return true;
-}
-
 bool parse_bracket(const std::string &s, size_t *pos, std::string *out) {
     size_t p = *pos;
     if (p >= s.size() || s[p] != '[') return false;
@@ -90,13 +62,18 @@ Adv360LedEntry Adv360LedFile::parse_entry(const std::string &text) const {
     }
     if (t[0] == '*') {
         e.disabled = true;
-        std::string rest = ascii_trim(t.substr(1));
-        Adv360LedEntry inner = parse_entry(rest);
-        inner.disabled = true;
-        return inner;
+        const size_t body = t.find_first_not_of("* \t");
+        if (body == std::string::npos) {
+            e.kind = Adv360LedEntry::BLANK;
+            return e;
+        }
+        t = t.substr(body);
     }
     Adv360LedEntry parsed;
-    if (adv360_parse_led_text(t, &parsed)) return parsed;
+    if (adv360_parse_led_text(t, &parsed)) {
+        parsed.disabled = e.disabled;
+        return parsed;
+    }
     e.kind = Adv360LedEntry::UNPARSED;
     return e;
 }
@@ -131,9 +108,8 @@ bool adv360_parse_led_text(const std::string &text, Adv360LedEntry *out) {
     int r = 0;
     int g = 0;
     int b = 0;
-    if (!parse_int_bounded(rs, 0, 255, &r)) return false;
-    if (!parse_int_bounded(gs, 0, 255, &g)) return false;
-    if (!parse_int_bounded(bs, 0, 255, &b)) return false;
+    if (!parse_uint(rs, &r) || !parse_uint(gs, &g) || !parse_uint(bs, &b)) return false;
+    if (r > 255 || g > 255 || b > 255) return false;
     e.has_rgb = true;
     e.r = r;
     e.g = g;
@@ -173,6 +149,9 @@ Error Adv360LedFile::upsert_line(int indicator, const std::string &func, bool ha
         return make_error(ERR_INVALID_ARGUMENT, "RGB component out of range 0..255");
     }
     const std::string f = ascii_lower(func);
+    if (!has_rgb && f != "batt" && f != "null" && f != "game") {
+        return make_error(ERR_INVALID_ARGUMENT, "this LED function needs an RGB color", 0, func);
+    }
     std::string rendered = adv360_format_led(indicator, f, has_rgb, r, g, b);
     // Factory files spell "[ind"; keep the file's own spelling so lines stay uniform.
     for (size_t i = 0; i < lines_.size(); ++i) {
@@ -181,16 +160,21 @@ Error Adv360LedFile::upsert_line(int indicator, const std::string &func, bool ha
             break;
         }
     }
-    for (size_t i = 0; i < lines_.size(); ++i) {
+    // An indicator has one function and the last line decides it (u_key_service.pas
+    // GetFunctionToken). Only the per-layer colours lay* share an indicator, so every other
+    // line for it goes; a leftover would override this one or come back later.
+    const bool layer_colour = f.compare(0, 3, "lay") == 0;
+    size_t at = lines_.size();
+    for (size_t i = lines_.size(); i-- > 0;) {
         const Adv360LedEntry &e = lines_[i].entry;
-        if (!e.disabled && e.kind == Adv360LedEntry::LED && e.indicator == indicator &&
-            ascii_lower(e.func) == f) {
-            doc_.replace_line_text(i, rendered);
-            rebuild_from_doc();
-            return Error();
-        }
+        if (e.disabled || e.kind != Adv360LedEntry::LED || e.indicator != indicator) continue;
+        const std::string other = ascii_lower(e.func);
+        if (other != f && layer_colour && other.compare(0, 3, "lay") == 0) continue;
+        if (at < lines_.size()) doc_.remove_line(at);
+        at = i;
     }
-    doc_.append_line(rendered);
+    if (at < lines_.size()) doc_.replace_line_text(at, rendered);
+    else doc_.append_line(rendered);
     rebuild_from_doc();
     return Error();
 }

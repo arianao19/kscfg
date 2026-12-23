@@ -73,6 +73,7 @@ public:
     Error restore_backup(int profile, const std::string &backup_name);
 
     bool profile_dirty(int profile) const;
+    bool has_unsaved() const; // any profile
     ValidationReport validation(int profile) const;
     std::vector<FileChange> plan(int profile) const;
     std::vector<FileDiffPreview> preview(int profile) const;

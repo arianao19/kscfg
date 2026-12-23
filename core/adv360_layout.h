@@ -69,7 +69,6 @@ public:
     Adv360Layout();
 
     static Adv360Layout parse(const std::string &bytes);
-    const std::string &source_bytes() const { return source_bytes_; }
     std::string serialize() const;
 
     size_t line_count() const { return lines_.size(); }
@@ -95,13 +94,16 @@ public:
     int enabled_macro_count_all() const;
 
 private:
-    std::string source_bytes_;
     LineDocument doc_;
     std::vector<Adv360LayoutLine> lines_;
 
     void rebuild_from_doc();
     Adv360Entry parse_entry(const std::string &text) const;
     Error append_in_layer(int layer, const std::string &text);
+    // Enabled bindings (or macros) for a key in a layer, in file order; the last one is in effect.
+    std::vector<size_t> active_lines(int layer, bool macros, const std::string &key,
+                                     const std::string &cotrigger) const;
+    void disable_lines(const std::vector<size_t> &indexes);
     bool find_layer_header(int layer, size_t *header_index) const;
 };
 

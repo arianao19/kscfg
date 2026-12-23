@@ -78,9 +78,12 @@ TEST(posix_fs_directory_atomic_and_exclusive_contract) {
     std::string bytes;
     CHECK(fs.read_file(f1, &bytes).ok());
     CHECK_EQ_STR(bytes, "one\n");
-    CHECK(fs.rename_replace(f2, f1).ok());
-    CHECK(fs.read_file(f1, &bytes).ok());
-    CHECK_EQ_STR(bytes, "old\n");
+    std::string direct;
+    std::string dotted;
+    CHECK(fs.real_path(nested, &direct).ok());
+    CHECK(fs.real_path(nested + "/../b/.", &dotted).ok());
+    CHECK_EQ_STR(dotted, direct);
+    CHECK(fs.remove_file(f2).ok());
     std::vector<std::string> names;
     CHECK(fs.list_dir(nested, &names).ok());
     CHECK(names.size() == 1);

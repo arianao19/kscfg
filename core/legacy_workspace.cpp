@@ -20,23 +20,6 @@ std::string strip_trailing_slashes(const std::string &p) {
     return out;
 }
 
-bool read_existing(FileSystem *fs, const std::string &path, std::string *bytes, bool *exists) {
-    bool is_dir = false;
-    *exists = false;
-    if (!fs->stat(path, exists, &is_dir).ok() || !*exists || is_dir) {
-        *exists = false;
-        return true;
-    }
-    return fs->read_file(path, bytes).ok();
-}
-
-std::string decimal(int v) {
-    std::string out;
-    if (v == 0) return "0";
-    for (; v > 0; v /= 10) out.insert(out.begin(), static_cast<char>('0' + v % 10));
-    return out;
-}
-
 // "layout3.txt" -> 3, else 0.
 int profile_from_file(const std::string &name) {
     const std::string n = ascii_lower(ascii_trim(name));
@@ -82,15 +65,13 @@ Error LegacyWorkspace::open(FileSystem *fs, const std::string &device_root,
         join_path(join_path(ws.root_, d->settings_folder), d->settings_file);
     std::string sbytes;
     bool sexists = false;
-    if (!read_existing(fs, settings_path, &sbytes, &sexists)) {
-        return make_error(ERR_IO, "cannot read settings file", 0, settings_path);
-    }
+    e = read_if_exists(fs, settings_path, &sbytes, &sexists);
+    if (!e.ok()) return e;
     if (!sexists && d->id == "savant-elite2") {
         std::string pbytes;
-        if (!read_existing(fs, join_path(join_path(ws.root_, d->layout_folder), "pedals.txt"),
-                           &pbytes, &sexists)) {
-            return make_error(ERR_IO, "cannot read pedal file", 0, ws.root_);
-        }
+        e = read_if_exists(fs, join_path(join_path(ws.root_, d->layout_folder), "pedals.txt"),
+                           &pbytes, &sexists);
+        if (!e.ok()) return e;
     }
     if (!sexists) {
         // Model chosen by hand on the wrong v-Drive (e.g. a Freestyle on an Advantage 360 folder).
@@ -106,7 +87,6 @@ Error LegacyWorkspace::open(FileSystem *fs, const std::string &device_root,
         // LoadStateSettings lowercases startup_file; the layout loader then requires "qwerty"
         // (checked first) or "dvorak" in the name and refuses anything else
         // (u_file_service.pas LoadStateSettings, u_form_main_adv2.pas LoadLayout).
-        if (!sexists) return make_error(ERR_NOT_FOUND, "active/state.txt is missing", 0, settings_path);
         startup = ascii_lower(startup);
         if (startup.empty()) {
             return make_error(ERR_VALIDATION, "active/state.txt has no startup_file", 0, settings_path);
@@ -148,7 +128,7 @@ std::string LegacyWorkspace::layer_label(int layer) const {
 std::string LegacyWorkspace::layout_rel_path(int profile) const {
     if (is_pedal_device()) return "active/pedals.txt";
     if (desc_->id == "advantage2") return "active/" + adv2_file_;
-    return desc_->layout_folder + "/" + desc_->layout_file_prefix + decimal(profile) + ".txt";
+    return desc_->layout_folder + "/" + desc_->layout_file_prefix + format_uint(profile) + ".txt";
 }
 
 std::string LegacyWorkspace::read_only_note() const {
@@ -187,9 +167,8 @@ Error LegacyWorkspace::load_profile(int profile) {
     const std::string path = join_path(root_, layout_rel_path(profile));
     std::string bytes;
     bool exists = false;
-    if (!read_existing(fs_, path, &bytes, &exists)) {
-        return make_error(ERR_IO, "cannot read layout file", 0, path);
-    }
+    Error e = read_if_exists(fs_, path, &bytes, &exists);
+    if (!e.ok()) return e;
     // A missing profile file is a valid empty layout (the official app creates it on save).
     st->exists = exists;
     st->session.load(bytes);
@@ -248,8 +227,7 @@ std::string LegacyWorkspace::describe_key(int profile, int layer, const FamilyKe
 
 Error LegacyWorkspace::apply_text(int profile, const std::string &bytes) {
     ProfileState *st = state(profile);
-    Error e = st->session.apply(bytes);
-    if (!e.ok()) return e;
+    st->session.apply(bytes);
     reparse(st, bytes);
     return Error();
 }
@@ -353,8 +331,11 @@ Error LegacyWorkspace::redo(int profile) {
 Error LegacyWorkspace::reload_profile(int profile) {
     ProfileState *st = state(profile);
     if (!st) return make_error(ERR_INVALID_ARGUMENT, "profile out of range for this model");
+    const ProfileState draft = *st;
     *st = ProfileState();
-    return load_profile(profile);
+    Error e = load_profile(profile);
+    if (!e.ok()) *st = draft; // an unreadable drive must not cost the user the draft
+    return e;
 }
 
 std::vector<std::string> LegacyWorkspace::list_backups() const {
@@ -374,10 +355,10 @@ Error LegacyWorkspace::restore_backup(int profile, const std::string &backup_nam
     const std::string dir = join_path(join_path(app_, "backups"), backup_name);
     std::string manifest;
     bool mexists = false;
-    if (!read_existing(fs_, join_path(dir, "manifest.txt"), &manifest, &mexists) || !mexists) {
-        return make_error(ERR_NOT_FOUND, "backup has no manifest", 0, backup_name);
-    }
-    const std::string want = "\nprofile=" + desc_->id + "-profile-" + decimal(profile) + "\n";
+    e = read_if_exists(fs_, join_path(dir, "manifest.txt"), &manifest, &mexists);
+    if (!e.ok()) return e;
+    if (!mexists) return make_error(ERR_NOT_FOUND, "backup has no manifest", 0, backup_name);
+    const std::string want = "\nprofile=" + desc_->id + "-profile-" + format_uint(profile) + "\n";
     if (("\n" + manifest).find(want) == std::string::npos) {
         return make_error(ERR_VALIDATION, "backup was made for another model or profile", 0,
                           backup_name);
@@ -385,7 +366,8 @@ Error LegacyWorkspace::restore_backup(int profile, const std::string &backup_nam
     const std::string path = join_path(dir, layout_rel_path(profile));
     std::string bytes;
     bool exists = false;
-    if (!read_existing(fs_, path, &bytes, &exists)) return make_error(ERR_IO, "cannot read backup");
+    e = read_if_exists(fs_, path, &bytes, &exists);
+    if (!e.ok()) return e;
     if (!exists) return make_error(ERR_NOT_FOUND, "backup has no file for this profile", 0, backup_name);
     return apply_text(profile, bytes);
 }
@@ -393,6 +375,11 @@ Error LegacyWorkspace::restore_backup(int profile, const std::string &backup_nam
 bool LegacyWorkspace::profile_dirty(int profile) const {
     const ProfileState *st = state(profile);
     return st && st->loaded && st->session.dirty();
+}
+
+bool LegacyWorkspace::has_unsaved() const {
+    for (int p = first_profile(); p <= last_profile(); ++p) if (profile_dirty(p)) return true;
+    return false;
 }
 
 ValidationReport LegacyWorkspace::validation(int profile) const {
@@ -410,7 +397,8 @@ ValidationReport LegacyWorkspace::validation(int profile) const {
 std::vector<FileChange> LegacyWorkspace::plan(int profile) const {
     std::vector<FileChange> out;
     if (profile_dirty(profile)) {
-        out.push_back(FileChange(layout_rel_path(profile), state(profile)->session.current()));
+        const EditSession &s = state(profile)->session;
+        out.push_back(FileChange(layout_rel_path(profile), s.current(), s.base()));
     }
     return out;
 }
@@ -437,7 +425,8 @@ Error LegacyWorkspace::check_conflicts(int profile) const {
     std::string disk;
     bool exists = false;
     const std::string path = join_path(root_, layout_rel_path(profile));
-    if (!read_existing(fs_, path, &disk, &exists)) return make_error(ERR_IO, "cannot read layout file");
+    Error e = read_if_exists(fs_, path, &disk, &exists);
+    if (!e.ok()) return e;
     if (exists != st->exists || disk != st->session.base()) {
         return make_error(ERR_CONFLICT, "layout file changed on disk", 0, layout_rel_path(profile));
     }
@@ -464,7 +453,7 @@ Error LegacyWorkspace::apply(int profile, const std::string &timestamp, Transact
     TransactionRequest req;
     req.device_root = root_;
     req.app_data_dir = app_;
-    req.profile = desc_->id + "-profile-" + decimal(profile);
+    req.profile = desc_->id + "-profile-" + format_uint(profile);
     req.timestamp = timestamp;
     req.changes = changes;
     TransactionEngine engine(fs_);

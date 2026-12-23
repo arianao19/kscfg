@@ -13,9 +13,21 @@ namespace kinesis {
 namespace {
 
 std::string clip_line(const std::string &s, int cols) {
-    if (cols <= 0) return s;
-    if (static_cast<int>(s.size()) <= cols) return s;
-    return s.substr(0, static_cast<size_t>(cols));
+    const std::string safe = printable(s);
+    if (cols <= 0 || static_cast<int>(safe.size()) <= cols) return safe;
+    return safe.substr(0, static_cast<size_t>(cols));
+}
+
+// Moves *scroll so that `selected` is inside a window of `visible` rows.
+void scroll_to(int selected, int visible, int *scroll) {
+    if (selected < *scroll) *scroll = selected;
+    if (selected >= *scroll + visible) *scroll = selected - visible + 1;
+    if (*scroll < 0) *scroll = 0;
+}
+
+bool is_yes(const TuiKey &k) { return k.kind == TuiKey::CHAR && (k.ch == 'y' || k.ch == 'Y'); }
+bool is_no(const TuiKey &k) {
+    return k.kind == TuiKey::ESC || (k.kind == TuiKey::CHAR && (k.ch == 'n' || k.ch == 'N'));
 }
 
 std::string to_decimal(int v) {
@@ -65,7 +77,8 @@ std::string format_entry(const Adv360Entry &e) {
 TuiModel::TuiModel(Adv360Workspace *ws, int initial_profile)
     : ws_(ws), profile_(initial_profile), layer_(0), selected_(0), scroll_(0),
       mode_(TUI_BROWSE), quit_(false), picker_selected_(0), picker_scroll_(0),
-      prompt_kind_(TUI_PROMPT_JUMP), preset_selected_(0), backup_selected_(0) {
+      prompt_kind_(TUI_PROMPT_JUMP), preset_selected_(0), backup_selected_(0),
+      backup_scroll_(0), confirm_scroll_(0) {
     build_positions();
 }
 
@@ -228,6 +241,7 @@ void TuiModel::start_write() {
         set_status("validation errors block write");
         return;
     }
+    confirm_scroll_ = 0;
     mode_ = TUI_CONFIRM_WRITE;
     set_status("review the plan and press y to write, n to cancel");
 }
@@ -237,7 +251,7 @@ void TuiModel::confirm_write(const std::string &timestamp) {
     Error e = ws_->apply(profile_, timestamp, &res);
     if (!e.ok()) {
         if (e.code == ERR_BUSY) {
-            set_status(e.message + " (" + e.detail + "); press L to clear the lock");
+            set_status("write lock held; press L to review it (" + e.detail + ")");
         } else if (e.code != ERR_CANCELLED) {
             set_error(e);
         } else {
@@ -251,6 +265,25 @@ void TuiModel::confirm_write(const std::string &timestamp) {
               " file(s); backup " + backup_dir_ + "; " +
               adv360_smartset_descriptor().reload_instruction;
     mode_ = TUI_BROWSE;
+}
+
+void TuiModel::start_unlock() {
+    JournalInfo info;
+    Error e = inspect_transaction_state(ws_->filesystem(), ws_->app_data_dir(), &info);
+    if (!e.ok()) {
+        set_error(e);
+        return;
+    }
+    if (!info.lock_present) {
+        set_status("no write lock");
+        return;
+    }
+    lock_info_.clear();
+    lock_info_.push_back("Clear the write lock? Another kscfg may be writing right now.");
+    lock_info_.push_back("last phase: " + (info.phase.empty() ? std::string("-") : info.phase));
+    lock_info_.push_back("backup: " + (info.backup_dir.empty() ? std::string("-") : info.backup_dir));
+    lock_info_.push_back("If a write was interrupted, check the files and restore that backup.");
+    mode_ = TUI_CONFIRM_UNLOCK;
 }
 
 void TuiModel::open_prompt(TuiPromptKind kind, const std::string &title) {
@@ -298,15 +331,11 @@ void TuiModel::submit_prompt() {
             set_status("expected: trigger cotrigger(- none) token [token...]");
             return;
         }
+        // Same token rules as the CLI and GUI: commas or blanks, braces optional.
+        const size_t second = input.find_first_not_of(" \t", input.find_first_of(" \t"));
+        const size_t rest = input.find_first_of(" \t", second);
         std::vector<std::string> tokens;
-        for (size_t i = 2; i < w.size(); ++i) {
-            std::string tok = w[i];
-            if (tok.size() >= 2 && tok[0] == '{' && tok[tok.size() - 1] == '}') {
-                tok = tok.substr(1, tok.size() - 2);
-            }
-            if (!tok.empty()) tokens.push_back(tok);
-        }
-        if (tokens.empty()) {
+        if (!split_tokens(ascii_trim(input.substr(rest)), &tokens)) {
             set_status("macro needs at least one token");
             return;
         }
@@ -330,10 +359,6 @@ void TuiModel::submit_prompt() {
                 return;
             }
             has_rgb = true;
-        }
-        if (!has_rgb && func != "batt" && func != "null" && func != "game") {
-            set_status("rgb required for this LED function");
-            return;
         }
         e = ws_->set_led(profile_, indicator - 1, func, has_rgb, r, g, b);
     } else if (prompt_kind_ == TUI_PROMPT_SETTING) {
@@ -391,27 +416,46 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
         return;
     }
     if (mode_ == TUI_CONFIRM_WRITE) {
-        if (key.kind == TuiKey::CHAR && (key.ch == 'y' || key.ch == 'Y')) {
+        if (is_yes(key)) {
             confirm_write(timestamp);
-        } else if (key.kind == TuiKey::ESC ||
-                   (key.kind == TuiKey::CHAR && (key.ch == 'n' || key.ch == 'N'))) {
+        } else if (key.kind == TuiKey::DOWN || (key.kind == TuiKey::CHAR && key.ch == 'j')) {
+            ++confirm_scroll_; // render_confirm keeps it in range
+        } else if (key.kind == TuiKey::UP || (key.kind == TuiKey::CHAR && key.ch == 'k')) {
+            if (confirm_scroll_ > 0) --confirm_scroll_;
+        } else if (is_no(key)) {
             mode_ = TUI_BROWSE;
             set_status("write cancelled");
         }
         return;
     }
     if (mode_ == TUI_CONFIRM_RELOAD) {
-        if (key.kind == TuiKey::CHAR && (key.ch == 'y' || key.ch == 'Y')) {
+        if (is_yes(key)) {
             Error e = ws_->reload_profile(profile_);
             if (e.ok()) e = ws_->reload_settings();
             if (!e.ok()) set_error(e);
             else set_status("reloaded from disk; pending edits discarded");
             mode_ = TUI_BROWSE;
-        } else if (key.kind == TuiKey::ESC ||
-                   (key.kind == TuiKey::CHAR && (key.ch == 'n' || key.ch == 'N'))) {
+        } else if (is_no(key)) {
             mode_ = TUI_BROWSE;
             set_status("reload cancelled");
         }
+        return;
+    }
+    if (mode_ == TUI_CONFIRM_UNLOCK) {
+        if (is_yes(key)) {
+            Error e = ws_->clear_write_lock();
+            if (!e.ok()) set_error(e);
+            else set_status("write lock cleared; press w to write again");
+            mode_ = TUI_BROWSE;
+        } else if (is_no(key)) {
+            mode_ = TUI_BROWSE;
+            set_status("write lock kept");
+        }
+        return;
+    }
+    if (mode_ == TUI_CONFIRM_QUIT) {
+        if (is_yes(key)) quit_ = true;
+        else if (is_no(key)) mode_ = TUI_BROWSE;
         return;
     }
     if (mode_ == TUI_PROMPT) {
@@ -531,14 +575,14 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
     } else if (key.kind == TuiKey::CHAR && key.ch == 'u') {
         if (profile_readonly()) set_status("profile 0 is factory read-only");
         else {
-            Error e = ws_->undo_layout(profile_);
+            Error e = ws_->undo(profile_);
             if (!e.ok()) set_error(e);
             else set_status("undo");
         }
     } else if (key.kind == TuiKey::CHAR && key.ch == 'r') {
         if (profile_readonly()) set_status("profile 0 is factory read-only");
         else {
-            Error e = ws_->redo_layout(profile_);
+            Error e = ws_->redo(profile_);
             if (!e.ok()) set_error(e);
             else set_status("redo");
         }
@@ -558,9 +602,7 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
         if (profile_readonly()) set_status("profile 0 is factory read-only");
         else open_prompt(TUI_PROMPT_LED, "LED: indicator(1..6) func [r,g,b]");
     } else if (key.kind == TuiKey::CHAR && key.ch == 'L') {
-        Error ce = ws_->clear_write_lock();
-        if (!ce.ok()) set_error(ce);
-        else set_status("write lock cleared; press w to write again");
+        start_unlock();
     } else if (key.kind == TuiKey::CHAR && key.ch == 'g') {
         if (adv360_smartset_descriptor().settings_writable_by_user) {
             open_prompt(TUI_PROMPT_SETTING, "Setting: profile|status|lock value");
@@ -578,7 +620,9 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
         if (backup_entries_.empty()) {
             set_status("no backups");
         } else {
+            std::reverse(backup_entries_.begin(), backup_entries_.end()); // newest first
             backup_selected_ = 0;
+            backup_scroll_ = 0;
             mode_ = TUI_BACKUP;
         }
     } else if (key.kind == TuiKey::CHAR && key.ch == 'E') {
@@ -591,7 +635,8 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
         if (profile_readonly()) set_status("profile 0 is factory read-only");
         else mode_ = TUI_CONFIRM_RELOAD;
     } else if (key.kind == TuiKey::CHAR && (key.ch == 'q' || key.ch == 'Q')) {
-        quit_ = true;
+        if (ws_->has_unsaved()) mode_ = TUI_CONFIRM_QUIT;
+        else quit_ = true;
     } else if (key.kind == TuiKey::ESC) {
         set_status("press ? for help, q to quit");
     }
@@ -606,7 +651,14 @@ std::vector<std::string> TuiModel::render_lines(int rows, int cols) const {
     case TUI_PROMPT: return render_prompt(rows, cols);
     case TUI_PRESET: return render_preset(rows, cols);
     case TUI_BACKUP: return render_backup(rows, cols);
-    case TUI_CONFIRM_RELOAD: return render_confirm_reload(rows, cols);
+    case TUI_CONFIRM_RELOAD:
+        return render_question(std::vector<std::string>(1, "Discard pending edits for profile " +
+                                   to_decimal(profile_) + " and settings, then reload from disk?"),
+                               rows, cols);
+    case TUI_CONFIRM_UNLOCK: return render_question(lock_info_, rows, cols);
+    case TUI_CONFIRM_QUIT:
+        return render_question(std::vector<std::string>(1, "Quit and lose the edits that are not "
+                                   "written to the keyboard yet?"), rows, cols);
     default: return render_browse(rows, cols);
     }
 }
@@ -625,9 +677,7 @@ std::vector<std::string> TuiModel::render_browse(int rows, int cols) const {
     out.push_back(clip_line(head, cols));
     out.push_back(clip_line("source: " + ws_->device_root(), cols));
     const int body_rows = rows - 4;
-    if (selected_ < scroll_) scroll_ = selected_;
-    if (selected_ >= scroll_ + body_rows) scroll_ = selected_ - body_rows + 1;
-    if (scroll_ < 0) scroll_ = 0;
+    scroll_to(selected_, body_rows, &scroll_);
     for (int row = 0; row < body_rows; ++row) {
         const int idx = scroll_ + row;
         if (idx >= static_cast<int>(positions_.size())) {
@@ -670,11 +720,7 @@ std::vector<std::string> TuiModel::render_picker(int rows, int cols) const {
                             layer_name(layer_) + " (profile " + to_decimal(profile_) + ")", cols));
     out.push_back(clip_line("Search: " + query_ + "_", cols));
     const int body_rows = rows - 4;
-    if (picker_selected_ < picker_scroll_) picker_scroll_ = picker_selected_;
-    if (picker_selected_ >= picker_scroll_ + body_rows) {
-        picker_scroll_ = picker_selected_ - body_rows + 1;
-    }
-    if (picker_scroll_ < 0) picker_scroll_ = 0;
+    scroll_to(picker_selected_, body_rows, &picker_scroll_);
     for (int row = 0; row < body_rows; ++row) {
         const int idx = picker_scroll_ + row;
         if (idx >= static_cast<int>(picker_results_.size())) {
@@ -698,28 +744,39 @@ std::vector<std::string> TuiModel::render_picker(int rows, int cols) const {
 
 std::vector<std::string> TuiModel::render_confirm(int rows, int cols) const {
     std::vector<std::string> out;
-    if (rows < 6) rows = 6;
-    out.push_back(clip_line("Review write plan for profile " + to_decimal(profile_), cols));
-    std::vector<FileDiffPreview> previews = ws_->preview(profile_);
-    std::string summary = "changed lines: " + to_decimal(ws_->changed_line_count(profile_)) +
-                          "  files: " + to_decimal(static_cast<int>(previews.size()));
-    out.push_back(clip_line(summary, cols));
+    const bool roomy = rows >= 8; // short terminals drop the hints, never the question
+    const std::vector<FileDiffPreview> previews = ws_->preview(profile_);
+    out.push_back(clip_line("Review write plan for profile " + to_decimal(profile_) +
+                            "  changed lines: " + to_decimal(ws_->changed_line_count(profile_)) +
+                            "  files: " + to_decimal(static_cast<int>(previews.size())), cols));
+    std::vector<std::string> diff;
     for (size_t i = 0; i < previews.size(); ++i) {
-        if (static_cast<int>(out.size()) >= rows - 2) break;
-        out.push_back(clip_line("--- " + previews[i].rel_path + " (" +
-                                to_decimal(previews[i].changed_lines) + " changed)", cols));
+        diff.push_back("--- " + previews[i].rel_path + " (" + to_decimal(previews[i].changed_lines) +
+                       " changed)");
         for (size_t r = 0; r < previews[i].rows.size(); ++r) {
-            if (static_cast<int>(out.size()) >= rows - 2) break;
             const DiffLine &d = previews[i].rows[r];
-            if (d.kind == DiffLine::DELETE_LINE) out.push_back(clip_line("- " + d.text, cols));
-            else if (d.kind == DiffLine::INSERT_LINE) out.push_back(clip_line("+ " + d.text, cols));
+            if (d.kind == DiffLine::DELETE_LINE) diff.push_back("- " + d.text);
+            else if (d.kind == DiffLine::INSERT_LINE) diff.push_back("+ " + d.text);
         }
     }
-    out.push_back(clip_line("Backup path: " + ws_->app_data_dir() + "/backups/<timestamp>", cols));
-    out.push_back(clip_line(adv360_smartset_descriptor().reload_instruction, cols));
+    const int total = static_cast<int>(diff.size());
+    const int visible = std::max(1, rows - (roomy ? 6 : 4));
+    if (confirm_scroll_ > total - visible) confirm_scroll_ = total - visible;
+    if (confirm_scroll_ < 0) confirm_scroll_ = 0;
+    const int end = std::min(total, confirm_scroll_ + visible);
+    for (int i = confirm_scroll_; i < end; ++i) {
+        out.push_back(clip_line(diff[static_cast<size_t>(i)], cols));
+    }
+    out.push_back(clip_line(total <= visible ? std::string("end of diff") :
+                            "diff " + to_decimal(confirm_scroll_ + 1) + "-" + to_decimal(end) + " of " +
+                            to_decimal(total) + ", " + to_decimal(total - end) +
+                            " more below (j/k scroll)", cols));
+    if (roomy) {
+        out.push_back(clip_line("Backup path: " + ws_->app_data_dir() + "/backups/<timestamp>", cols));
+        out.push_back(clip_line(adv360_smartset_descriptor().reload_instruction, cols));
+    }
     out.push_back(clip_line("Eject/unmount v-Drive after write, reload, re-open to verify. Apply? [y/N]", cols));
     out.push_back(clip_line(status_, cols));
-    if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
 }
 
@@ -761,7 +818,7 @@ std::vector<std::string> TuiModel::render_help(int rows, int cols) const {
     out.push_back(clip_line("  c                  presets (layouts, Mac/Linux thumb keys) as draft", cols));
     out.push_back(clip_line("  b                  backups list; Enter restores as draft", cols));
     out.push_back(clip_line("  E / I              export / import snapshot (draft)", cols));
-    out.push_back(clip_line("  u / r              undo / redo layout edit", cols));
+    out.push_back(clip_line("  u / r              undo / redo layout or LED edit", cols));
     out.push_back(clip_line("  w                  review diff and write (y/N confirm)", cols));
     out.push_back(clip_line("  f                  reload from disk (discard pending edits)", cols));
     out.push_back(clip_line("  v                  show validation issues", cols));
@@ -806,21 +863,24 @@ std::vector<std::string> TuiModel::render_backup(int rows, int cols) const {
     std::vector<std::string> out;
     out.push_back(clip_line("Backups for profile " + to_decimal(profile_) +
                             " (Enter restores as draft)", cols));
-    for (size_t i = 0; i < backup_entries_.size(); ++i) {
-        std::string line = (static_cast<int>(i) == backup_selected_) ? "> " : "  ";
-        line += backup_entries_[i];
-        out.push_back(clip_line(line, cols));
+    const int visible = rows > 4 ? rows - 3 : 1;
+    scroll_to(backup_selected_, visible, &backup_scroll_);
+    const int count = static_cast<int>(backup_entries_.size());
+    for (int i = backup_scroll_; i < count && i < backup_scroll_ + visible; ++i) {
+        out.push_back(clip_line((i == backup_selected_ ? "> " : "  ") +
+                                backup_entries_[static_cast<size_t>(i)], cols));
     }
+    out.push_back(clip_line(status_, cols));
     out.push_back(clip_line("Up/Down select  Enter restore draft  Esc cancel", cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
 }
 
-std::vector<std::string> TuiModel::render_confirm_reload(int rows, int cols) const {
+std::vector<std::string> TuiModel::render_question(const std::vector<std::string> &text, int rows,
+                                                   int cols) const {
     std::vector<std::string> out;
-    out.push_back(clip_line("Discard pending edits for profile " + to_decimal(profile_) +
-                            " and settings, then reload from disk?", cols));
-    out.push_back(clip_line("Apply? [y/N]", cols));
+    for (size_t i = 0; i < text.size(); ++i) out.push_back(clip_line(text[i], cols));
+    out.push_back(clip_line("Continue? [y/N]", cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
 }

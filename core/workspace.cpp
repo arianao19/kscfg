@@ -17,18 +17,41 @@ std::string dirname_of_rel(const std::string &rel) {
     return rel.substr(0, pos);
 }
 
-std::string decimal_string(int value) {
-    if (value == 0) return "0";
-    int v = value;
-    char digits[16];
-    int n = 0;
-    while (v > 0 && n < static_cast<int>(sizeof(digits))) {
-        digits[n++] = static_cast<char>('0' + (v % 10));
-        v /= 10;
+
+// Absolute form of a path whose last components may not exist yet.
+Error resolve_path(FileSystem *fs, const std::string &path, std::string *out) {
+    std::string head = path;
+    std::string tail;
+    for (;;) {
+        bool exists = false;
+        Error e = fs->stat(head, &exists, 0);
+        if (!e.ok()) return e;
+        if (exists) break;
+        const size_t slash = head.find_last_of("/\\");
+        const std::string name = head.substr(slash == std::string::npos ? 0 : slash + 1);
+        const std::string parent =
+            slash == std::string::npos ? std::string(".") : head.substr(0, slash ? slash : 1);
+        // ".." after a folder that does not exist yet cannot be resolved, so it is refused.
+        if (name == ".." || parent == head) {
+            return make_error(ERR_INVALID_ARGUMENT, "path cannot be resolved", 0, path);
+        }
+        tail = "/" + name + tail;
+        head = parent;
     }
-    std::string out;
-    while (n > 0) out.push_back(digits[--n]);
-    return out;
+    Error e = fs->real_path(head, out);
+    if (e.ok()) {
+        if (!tail.empty() && !out->empty() && (*out)[out->size() - 1] == '/') out->erase(out->size() - 1);
+        *out += tail;
+    }
+    return e;
+}
+
+// v-Drives are FAT, so compare without case; "\\" and "/" both separate folders on Windows.
+std::string comparable_path(const std::string &path) {
+    std::string out = ascii_lower(path);
+    for (size_t i = 0; i < out.size(); ++i) if (out[i] == '\\') out[i] = '/';
+    while (!out.empty() && out[out.size() - 1] == '/') out.erase(out.size() - 1);
+    return out + "/";
 }
 } // namespace
 
@@ -133,11 +156,11 @@ Error Adv360Workspace::load_profile(int profile) {
         if (!e.ok()) return e;
         st->led = Adv360LedFile::parse(led_bytes);
         st->led_session.load(led_bytes);
-        st->led_exists = true;
+        st->led_on_disk = true;
     } else {
         st->led = Adv360LedFile::parse("");
         st->led_session.load("");
-        st->led_exists = false;
+        st->led_on_disk = false;
     }
     revalidate(st);
     st->loaded = true;
@@ -153,8 +176,12 @@ const Adv360LedFile &Adv360Workspace::led(int profile) const {
 bool Adv360Workspace::layout_exists(int profile) const {
     return state(profile)->layout_exists;
 }
+// On the device, or in a draft (import/restore) that has not been undone.
+bool Adv360Workspace::has_led(const ProfileState &st) {
+    return st.led_on_disk || !st.led_session.current().empty();
+}
 bool Adv360Workspace::led_exists(int profile) const {
-    return state(profile)->led_exists;
+    return has_led(*state(profile));
 }
 const EditSession &Adv360Workspace::layout_session(int profile) const {
     return state(profile)->layout_session;
@@ -163,19 +190,34 @@ const EditSession &Adv360Workspace::led_session(int profile) const {
     return state(profile)->led_session;
 }
 
+// One user action: the files it changed form one undo step.
+void Adv360Workspace::commit(ProfileState *st, const std::string &layout, const std::string &led) {
+    UndoStep step;
+    step.layout = layout != st->layout_session.current();
+    step.led = led != st->led_session.current();
+    if (!step.layout && !step.led) return;
+    st->layout_session.apply(layout);
+    st->led_session.apply(led);
+    st->undo.push_back(step);
+    st->redo.clear();
+    reparse(st);
+}
+
+void Adv360Workspace::reparse(ProfileState *st) {
+    st->layout = Adv360Layout::parse(st->layout_session.current());
+    st->led = Adv360LedFile::parse(st->led_session.current());
+    revalidate(st);
+}
+
 Error Adv360Workspace::set_remap(int profile, int layer, const std::string &position,
                                  const std::string &action) {
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
-    Adv360Layout edited = Adv360Layout::parse(st->layout_session.current());
+    Adv360Layout edited = st->layout;
     e = edited.set_remap(layer, position, action);
-    if (!e.ok()) return e;
-    e = st->layout_session.apply(edited.serialize());
-    if (!e.ok()) return e;
-    st->layout = edited;
-    revalidate(st);
-    return Error();
+    if (e.ok()) commit(st, edited.serialize(), st->led_session.current());
+    return e;
 }
 
 Error Adv360Workspace::set_taphold(int profile, int layer, const std::string &position,
@@ -184,14 +226,10 @@ Error Adv360Workspace::set_taphold(int profile, int layer, const std::string &po
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
-    Adv360Layout edited = Adv360Layout::parse(st->layout_session.current());
+    Adv360Layout edited = st->layout;
     e = edited.set_taphold(layer, position, tap, ms, hold);
-    if (!e.ok()) return e;
-    e = st->layout_session.apply(edited.serialize());
-    if (!e.ok()) return e;
-    st->layout = edited;
-    revalidate(st);
-    return Error();
+    if (e.ok()) commit(st, edited.serialize(), st->led_session.current());
+    return e;
 }
 
 Error Adv360Workspace::set_macro(int profile, int layer, const std::string &trigger,
@@ -200,14 +238,10 @@ Error Adv360Workspace::set_macro(int profile, int layer, const std::string &trig
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
-    Adv360Layout edited = Adv360Layout::parse(st->layout_session.current());
+    Adv360Layout edited = st->layout;
     e = edited.set_macro(layer, trigger, cotrigger, tokens);
-    if (!e.ok()) return e;
-    e = st->layout_session.apply(edited.serialize());
-    if (!e.ok()) return e;
-    st->layout = edited;
-    revalidate(st);
-    return Error();
+    if (e.ok()) commit(st, edited.serialize(), st->led_session.current());
+    return e;
 }
 
 Error Adv360Workspace::disable_binding(int profile, int layer,
@@ -215,14 +249,10 @@ Error Adv360Workspace::disable_binding(int profile, int layer,
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
-    Adv360Layout edited = Adv360Layout::parse(st->layout_session.current());
+    Adv360Layout edited = st->layout;
     e = edited.disable_binding(layer, position);
-    if (!e.ok()) return e;
-    e = st->layout_session.apply(edited.serialize());
-    if (!e.ok()) return e;
-    st->layout = edited;
-    revalidate(st);
-    return Error();
+    if (e.ok()) commit(st, edited.serialize(), st->led_session.current());
+    return e;
 }
 
 Error Adv360Workspace::disable_macro(int profile, int layer, const std::string &trigger,
@@ -230,14 +260,10 @@ Error Adv360Workspace::disable_macro(int profile, int layer, const std::string &
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
-    Adv360Layout edited = Adv360Layout::parse(st->layout_session.current());
+    Adv360Layout edited = st->layout;
     e = edited.disable_macro(layer, trigger, cotrigger);
-    if (!e.ok()) return e;
-    e = st->layout_session.apply(edited.serialize());
-    if (!e.ok()) return e;
-    st->layout = edited;
-    revalidate(st);
-    return Error();
+    if (e.ok()) commit(st, edited.serialize(), st->led_session.current());
+    return e;
 }
 
 Error Adv360Workspace::set_led(int profile, int indicator, const std::string &func,
@@ -245,39 +271,33 @@ Error Adv360Workspace::set_led(int profile, int indicator, const std::string &fu
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
-    if (!st->led_exists) {
+    if (!has_led(*st)) {
         return make_error(ERR_NOT_FOUND, "lighting file is missing for profile",
                           0, led_rel_path(profile));
     }
     Adv360LedFile edited = Adv360LedFile::parse(st->led_session.current());
     e = edited.upsert_line(indicator, func, has_rgb, r, g, b);
-    if (!e.ok()) return e;
-    e = st->led_session.apply(edited.serialize());
-    if (!e.ok()) return e;
-    st->led = edited;
-    revalidate(st);
-    return Error();
+    if (e.ok()) commit(st, st->layout_session.current(), edited.serialize());
+    return e;
 }
 
-Error Adv360Workspace::undo_layout(int profile) {
+Error Adv360Workspace::undo(int profile) { return step_history(profile, true); }
+Error Adv360Workspace::redo(int profile) { return step_history(profile, false); }
+
+Error Adv360Workspace::step_history(int profile, bool undo) {
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
-    e = st->layout_session.undo();
+    std::vector<UndoStep> &from = undo ? st->undo : st->redo;
+    std::vector<UndoStep> &to = undo ? st->redo : st->undo;
+    if (from.empty()) return make_error(ERR_NOT_FOUND, undo ? "nothing to undo" : "nothing to redo");
+    const UndoStep step = from.back();
+    if (step.layout) e = undo ? st->layout_session.undo() : st->layout_session.redo();
+    if (e.ok() && step.led) e = undo ? st->led_session.undo() : st->led_session.redo();
     if (!e.ok()) return e;
-    st->layout = Adv360Layout::parse(st->layout_session.current());
-    revalidate(st);
-    return Error();
-}
-
-Error Adv360Workspace::redo_layout(int profile) {
-    Error e = load_profile(profile);
-    if (!e.ok()) return e;
-    ProfileState *st = state(profile);
-    e = st->layout_session.redo();
-    if (!e.ok()) return e;
-    st->layout = Adv360Layout::parse(st->layout_session.current());
-    revalidate(st);
+    from.pop_back();
+    to.push_back(step);
+    reparse(st);
     return Error();
 }
 
@@ -285,21 +305,20 @@ Error Adv360Workspace::apply_preset(int profile, const std::string &preset_id) {
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
-    Adv360Layout edited = Adv360Layout::parse(st->layout_session.current());
+    Adv360Layout edited = st->layout;
     e = adv360_apply_preset(&edited, preset_id);
-    if (!e.ok()) return e;
-    e = st->layout_session.apply(edited.serialize());
-    if (!e.ok()) return e;
-    st->layout = edited;
-    revalidate(st);
-    return Error();
+    if (e.ok()) commit(st, edited.serialize(), st->led_session.current());
+    return e;
 }
 
 Error Adv360Workspace::reload_profile(int profile) {
     ProfileState *st = state(profile);
     if (!st) return make_error(ERR_INVALID_ARGUMENT, "profile must be 1..9");
+    const ProfileState draft = *st;
     *st = ProfileState();
-    return load_profile(profile);
+    Error e = load_profile(profile);
+    if (!e.ok()) *st = draft; // an unreadable drive must not cost the user the draft
+    return e;
 }
 
 Error Adv360Workspace::reload_settings() {
@@ -327,56 +346,44 @@ Error Adv360Workspace::restore_backup(int profile, const std::string &backup_nam
     }
     Error e = load_profile(profile);
     if (!e.ok()) return e;
-    ProfileState *st = state(profile);
     const std::string backup_root = join_path(join_path(app_, "backups"), backup_name);
+    std::string manifest;
     bool exists = false;
-    bool is_dir = false;
-    e = fs_->stat(backup_root, &exists, &is_dir);
+    e = read_if_exists(fs_, join_path(backup_root, "manifest.txt"), &manifest, &exists);
     if (!e.ok()) return e;
-    if (!exists || !is_dir) return make_error(ERR_NOT_FOUND, "backup not found", 0, backup_name);
+    if (!exists) return make_error(ERR_NOT_FOUND, "backup not found or has no manifest", 0, backup_name);
+    // All models share app-data/backups, and other models use the same layouts/layoutN.txt name.
+    if (manifest.find("\nprofile=profile-" + format_uint(profile) + "\n") == std::string::npos) {
+        return make_error(ERR_VALIDATION, "backup was made for another model or profile", 0,
+                          backup_name);
+    }
+    return load_draft_from(profile, backup_root);
+}
 
-    bool restored_any = false;
-    const std::string b_layout = join_path(backup_root, layout_rel_path(profile));
-    e = fs_->stat(b_layout, &exists, &is_dir);
-    if (e.ok() && exists && !is_dir) {
-        std::string bytes;
-        e = fs_->read_file(b_layout, &bytes);
-        if (!e.ok()) return e;
-        Adv360Layout tmp = Adv360Layout::parse(bytes);
-        e = st->layout_session.apply(tmp.serialize());
-        if (!e.ok()) return e;
-        st->layout = tmp;
-        restored_any = true;
+// Reads every file first, so a failed read cannot leave half of the draft applied.
+Error Adv360Workspace::load_draft_from(int profile, const std::string &dir) {
+    ProfileState *st = state(profile);
+    std::string layout;
+    std::string led;
+    std::string settings;
+    bool layout_found = false;
+    bool led_found = false;
+    bool settings_found = false;
+    Error e = read_if_exists(fs_, join_path(dir, layout_rel_path(profile)), &layout, &layout_found);
+    if (e.ok()) e = read_if_exists(fs_, join_path(dir, led_rel_path(profile)), &led, &led_found);
+    if (e.ok() && adv360_smartset_descriptor().settings_writable_by_user) {
+        e = read_if_exists(fs_, join_path(dir, settings_rel_path()), &settings, &settings_found);
     }
-    const std::string b_led = join_path(backup_root, led_rel_path(profile));
-    e = fs_->stat(b_led, &exists, &is_dir);
-    if (e.ok() && exists && !is_dir) {
-        std::string bytes;
-        e = fs_->read_file(b_led, &bytes);
-        if (!e.ok()) return e;
-        Adv360LedFile tmp = Adv360LedFile::parse(bytes);
-        e = st->led_session.apply(tmp.serialize());
-        if (!e.ok()) return e;
-        st->led = tmp;
-        st->led_exists = true;
-        restored_any = true;
+    if (!e.ok()) return e;
+    if (!layout_found && !led_found && !settings_found) {
+        return make_error(ERR_NOT_FOUND, "folder has no files for this profile", 0, dir);
     }
-    const std::string b_settings = join_path(backup_root, settings_rel_path());
-    e = fs_->stat(b_settings, &exists, &is_dir);
-    if (adv360_smartset_descriptor().settings_writable_by_user && e.ok() && exists && !is_dir) {
-        std::string bytes;
-        e = fs_->read_file(b_settings, &bytes);
-        if (!e.ok()) return e;
-        Adv360Settings tmp = Adv360Settings::parse(bytes);
-        e = settings_session_.apply(tmp.serialize());
-        if (!e.ok()) return e;
-        settings_ = tmp;
-        restored_any = true;
+    if (settings_found) {
+        settings_session_.apply(settings);
+        settings_ = Adv360Settings::parse(settings);
     }
-    if (!restored_any) {
-        return make_error(ERR_NOT_FOUND, "backup has no matching files for this profile");
-    }
-    revalidate(st);
+    commit(st, layout_found ? layout : st->layout_session.current(),
+           led_found ? led : st->led_session.current());
     return Error();
 }
 
@@ -386,13 +393,18 @@ Error Adv360Workspace::export_snapshot(int profile, const std::string &dest_dir)
         return make_error(ERR_NOT_FOUND, "profile is not loaded");
     }
     if (dest_dir.empty()) return make_error(ERR_INVALID_ARGUMENT, "empty export directory");
-    if (dest_dir == root_ || (dest_dir.size() > root_.size() &&
-        dest_dir.compare(0, root_.size(), root_) == 0 && dest_dir[root_.size()] == '/')) {
+    std::string root_abs;
+    std::string dest_abs;
+    Error e = resolve_path(fs_, root_, &root_abs);
+    if (e.ok()) e = resolve_path(fs_, dest_dir, &dest_abs);
+    if (!e.ok()) return e;
+    root_abs = comparable_path(root_abs);
+    if (comparable_path(dest_abs).compare(0, root_abs.size(), root_abs) == 0) {
         return make_error(ERR_INVALID_ARGUMENT, "export destination must be outside device root");
     }
     bool exists = false;
     bool is_dir = false;
-    Error e = fs_->stat(dest_dir, &exists, &is_dir);
+    e = fs_->stat(dest_dir, &exists, &is_dir);
     if (!e.ok()) return e;
     if (exists) {
         if (!is_dir) return make_error(ERR_INVALID_ARGUMENT, "export path is not a directory");
@@ -406,12 +418,12 @@ Error Adv360Workspace::export_snapshot(int profile, const std::string &dest_dir)
     }
     std::vector<FileChange> files;
     files.push_back(FileChange(layout_rel_path(profile), st->layout_session.current()));
-    if (st->led_exists || st->led_session.dirty()) {
+    if (has_led(*st)) {
         files.push_back(FileChange(led_rel_path(profile), st->led_session.current()));
     }
     files.push_back(FileChange(settings_rel_path(), settings_session_.current()));
 
-    std::string manifest = "version=1\nprofile=" + decimal_string(profile) + "\n";
+    std::string manifest = "version=1\nprofile=" + format_uint(profile) + "\n";
     for (size_t i = 0; i < files.size(); ++i) {
         const std::string full = join_path(dest_dir, files[i].rel_path);
         e = fs_->make_dirs(join_path(dest_dir, dirname_of_rel(files[i].rel_path)));
@@ -436,51 +448,11 @@ Error Adv360Workspace::import_snapshot(int profile, const std::string &src_dir) 
     std::string manifest;
     e = fs_->read_file(join_path(src_dir, "manifest.txt"), &manifest);
     if (!e.ok()) return make_error(ERR_NOT_FOUND, "manifest.txt missing in import snapshot");
-    if (manifest.find("version=1") != 0) {
+    if (manifest.compare(0, 9, "version=1") != 0 ||
+        (manifest.size() > 9 && manifest[9] >= '0' && manifest[9] <= '9')) {
         return make_error(ERR_UNSUPPORTED, "unsupported snapshot manifest version");
     }
-    ProfileState *st = state(profile);
-    bool imported_any = false;
-    const std::string layout_src = join_path(src_dir, layout_rel_path(profile));
-    e = fs_->stat(layout_src, &exists, &is_dir);
-    if (e.ok() && exists && !is_dir) {
-        std::string bytes;
-        e = fs_->read_file(layout_src, &bytes);
-        if (!e.ok()) return e;
-        Adv360Layout tmp = Adv360Layout::parse(bytes);
-        e = st->layout_session.apply(tmp.serialize());
-        if (!e.ok()) return e;
-        st->layout = tmp;
-        imported_any = true;
-    }
-    const std::string led_src = join_path(src_dir, led_rel_path(profile));
-    e = fs_->stat(led_src, &exists, &is_dir);
-    if (e.ok() && exists && !is_dir) {
-        std::string bytes;
-        e = fs_->read_file(led_src, &bytes);
-        if (!e.ok()) return e;
-        Adv360LedFile tmp = Adv360LedFile::parse(bytes);
-        e = st->led_session.apply(tmp.serialize());
-        if (!e.ok()) return e;
-        st->led = tmp;
-        st->led_exists = true;
-        imported_any = true;
-    }
-    const std::string settings_src = join_path(src_dir, settings_rel_path());
-    e = fs_->stat(settings_src, &exists, &is_dir);
-    if (adv360_smartset_descriptor().settings_writable_by_user && e.ok() && exists && !is_dir) {
-        std::string bytes;
-        e = fs_->read_file(settings_src, &bytes);
-        if (!e.ok()) return e;
-        Adv360Settings tmp = Adv360Settings::parse(bytes);
-        e = settings_session_.apply(tmp.serialize());
-        if (!e.ok()) return e;
-        settings_ = tmp;
-        imported_any = true;
-    }
-    if (!imported_any) return make_error(ERR_NOT_FOUND, "snapshot has no files for this profile");
-    revalidate(st);
-    return Error();
+    return load_draft_from(profile, src_dir);
 }
 
 Error Adv360Workspace::patch_setting(const std::string &key, const std::string &value) {
@@ -493,8 +465,7 @@ Error Adv360Workspace::patch_setting(const std::string &key, const std::string &
     Adv360Settings edited = Adv360Settings::parse(settings_session_.current());
     Error e = edited.patch_user_setting(key, value);
     if (!e.ok()) return e;
-    e = settings_session_.apply(edited.serialize());
-    if (!e.ok()) return e;
+    settings_session_.apply(edited.serialize());
     settings_ = edited;
     return Error();
 }
@@ -507,6 +478,11 @@ bool Adv360Workspace::profile_dirty(int profile) const {
 
 bool Adv360Workspace::any_dirty(int profile) const {
     return profile_dirty(profile) || settings_session_.dirty();
+}
+
+bool Adv360Workspace::has_unsaved() const {
+    for (int p = 1; p <= ADV360_PROFILE_COUNT; ++p) if (profile_dirty(p)) return true;
+    return settings_session_.dirty();
 }
 
 ValidationReport Adv360Workspace::validation(int profile) const {
@@ -529,58 +505,40 @@ std::vector<FileChange> Adv360Workspace::plan(int profile) const {
     const ProfileState *st = state(profile);
     if (st && st->loaded) {
         if (st->layout_session.dirty()) {
-            changes.push_back(FileChange(layout_rel_path(profile), st->layout_session.current()));
+            changes.push_back(FileChange(layout_rel_path(profile), st->layout_session.current(),
+                                         st->layout_session.base()));
         }
         if (st->led_session.dirty()) {
-            changes.push_back(FileChange(led_rel_path(profile), st->led_session.current()));
+            changes.push_back(FileChange(led_rel_path(profile), st->led_session.current(),
+                                         st->led_session.base()));
         }
     }
     if (settings_session_.dirty()) {
-        changes.push_back(FileChange(settings_rel_path(), settings_session_.current()));
+        changes.push_back(FileChange(settings_rel_path(), settings_session_.current(),
+                                     settings_session_.base()));
     }
     return changes;
 }
 
 std::vector<FileDiffPreview> Adv360Workspace::preview(int profile) const {
+    const std::vector<FileChange> changes = plan(profile);
     std::vector<FileDiffPreview> out;
-    const ProfileState *st = state(profile);
-    if (st && st->loaded) {
-        if (st->layout_session.dirty()) {
-            FileDiffPreview p;
-            p.rel_path = layout_rel_path(profile);
-            p.rows = diff_lines(st->layout_session.base(), st->layout_session.current());
-            p.changed_lines = kinesis::changed_line_count(st->layout_session.base(),
-                                                          st->layout_session.current());
-            out.push_back(p);
-        }
-        if (st->led_session.dirty()) {
-            FileDiffPreview p;
-            p.rel_path = led_rel_path(profile);
-            p.rows = diff_lines(st->led_session.base(), st->led_session.current());
-            p.changed_lines = kinesis::changed_line_count(st->led_session.base(),
-                                                          st->led_session.current());
-            out.push_back(p);
-        }
-    }
-    if (settings_session_.dirty()) {
+    for (size_t i = 0; i < changes.size(); ++i) {
         FileDiffPreview p;
-        p.rel_path = settings_rel_path();
-        p.rows = diff_lines(settings_session_.base(), settings_session_.current());
-        p.changed_lines = kinesis::changed_line_count(settings_session_.base(),
-                                                      settings_session_.current());
+        p.rel_path = changes[i].rel_path;
+        p.rows = diff_lines(changes[i].base_bytes, changes[i].new_bytes);
+        p.changed_lines = kinesis::changed_line_count(changes[i].base_bytes, changes[i].new_bytes);
         out.push_back(p);
     }
     return out;
 }
 
 int Adv360Workspace::changed_line_count(int profile) const {
+    const std::vector<FileChange> changes = plan(profile);
     int n = 0;
-    const ProfileState *st = state(profile);
-    if (st && st->loaded) {
-        if (st->layout_session.dirty()) n += st->layout_session.changed_line_count();
-        if (st->led_session.dirty()) n += st->led_session.changed_line_count();
+    for (size_t i = 0; i < changes.size(); ++i) {
+        n += kinesis::changed_line_count(changes[i].base_bytes, changes[i].new_bytes);
     }
-    if (settings_session_.dirty()) n += settings_session_.changed_line_count();
     return n;
 }
 
@@ -588,32 +546,14 @@ Error Adv360Workspace::check_conflicts(int profile) const {
     if (profile < 0 || profile > ADV360_PROFILE_COUNT) {
         return make_error(ERR_INVALID_ARGUMENT, "profile must be 0 or 1..9");
     }
-    const ProfileState *st = state(profile);
-    if (st && st->loaded && st->layout_session.dirty()) {
+    const std::vector<FileChange> changes = plan(profile);
+    for (size_t i = 0; i < changes.size(); ++i) {
         std::string disk;
-        Error e = fs_->read_file(join_path(root_, layout_rel_path(profile)), &disk);
+        bool exists = false;
+        Error e = read_if_exists(fs_, join_path(root_, changes[i].rel_path), &disk, &exists);
         if (!e.ok()) return e;
-        if (disk != st->layout_session.base()) {
-            return make_error(ERR_CONFLICT, "layout file changed on disk", 0,
-                              layout_rel_path(profile));
-        }
-    }
-    if (st && st->loaded && st->led_session.dirty()) {
-        std::string disk;
-        Error e = fs_->read_file(join_path(root_, led_rel_path(profile)), &disk);
-        if (!e.ok()) return e;
-        if (disk != st->led_session.base()) {
-            return make_error(ERR_CONFLICT, "lighting file changed on disk", 0,
-                              led_rel_path(profile));
-        }
-    }
-    if (settings_session_.dirty()) {
-        std::string disk;
-        Error e = fs_->read_file(join_path(root_, settings_rel_path()), &disk);
-        if (!e.ok()) return e;
-        if (disk != settings_session_.base()) {
-            return make_error(ERR_CONFLICT, "settings file changed on disk", 0,
-                              settings_rel_path());
+        if (disk != changes[i].base_bytes) {
+            return make_error(ERR_CONFLICT, "file changed on disk", 0, changes[i].rel_path);
         }
     }
     return Error();
@@ -653,7 +593,7 @@ Error Adv360Workspace::apply(int profile, const std::string &timestamp,
     req.device_root = root_;
     req.app_data_dir = app_;
     req.profile = (profile == 0) ? std::string("settings")
-                                 : ("profile-" + decimal_string(profile));
+                                 : ("profile-" + format_uint(profile));
     req.timestamp = timestamp;
     req.changes = changes;
     TransactionEngine engine(fs_);
@@ -670,13 +610,17 @@ Error Adv360Workspace::apply(int profile, const std::string &timestamp,
         } else if (profile > 0 && changes[i].rel_path == led_rel_path(profile)) {
             st->led_session.load(changes[i].new_bytes);
             st->led = Adv360LedFile::parse(changes[i].new_bytes);
-            st->led_exists = true;
+            st->led_on_disk = true;
         } else if (changes[i].rel_path == settings_rel_path()) {
             settings_session_.load(changes[i].new_bytes);
             settings_ = Adv360Settings::parse(changes[i].new_bytes);
         }
     }
-    if (st) revalidate(st);
+    if (st) {
+        st->undo.clear();
+        st->redo.clear();
+        revalidate(st);
+    }
     if (result) *result = exec_result;
     return Error();
 }

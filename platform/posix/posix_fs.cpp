@@ -2,7 +2,9 @@
 #include "posix_fs.h"
 
 #include <cerrno>
+#include <climits>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <dirent.h>
 #include <fcntl.h>
@@ -199,13 +201,6 @@ Error PosixFileSystem::fsync_dir(const std::string &path) {
     return e;
 }
 
-Error PosixFileSystem::rename_replace(const std::string &from, const std::string &to) {
-    if (::rename(from.c_str(), to.c_str()) != 0) {
-        return posix_error_from_errno(errno, "rename failed", to);
-    }
-    return Error();
-}
-
 Error PosixFileSystem::create_exclusive(const std::string &path, const std::string &bytes) {
     int fd = -1;
     do {
@@ -218,8 +213,10 @@ Error PosixFileSystem::create_exclusive(const std::string &path, const std::stri
     Error e = write_all(fd, path, bytes);
     int close_rc = ::close(fd);
     if (e.ok() && close_rc != 0 && errno != EINTR) {
-        return posix_error_from_errno(errno, "close failed", path);
+        e = posix_error_from_errno(errno, "close failed", path);
     }
+    // Do not leave a half-written file behind: as a lock it would block every later write.
+    if (!e.ok()) ::unlink(path.c_str());
     return e;
 }
 
@@ -228,6 +225,13 @@ Error PosixFileSystem::remove_file(const std::string &path) {
         if (errno == ENOENT) return Error();
         return posix_error_from_errno(errno, "unlink failed", path);
     }
+    return Error();
+}
+
+Error PosixFileSystem::real_path(const std::string &path, std::string *out) {
+    char buf[PATH_MAX];
+    if (!::realpath(path.c_str(), buf)) return posix_error_from_errno(errno, "realpath failed", path);
+    *out = buf;
     return Error();
 }
 

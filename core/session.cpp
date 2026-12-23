@@ -14,12 +14,11 @@ void EditSession::load(const std::string &base_bytes) {
     redo_.clear();
 }
 
-Error EditSession::apply(const std::string &new_bytes) {
-    if (new_bytes == current_) return Error();
+void EditSession::apply(const std::string &new_bytes) {
+    if (new_bytes == current_) return;
     undo_.push_back(current_);
     current_ = new_bytes;
     redo_.clear();
-    return Error();
 }
 
 Error EditSession::undo() {

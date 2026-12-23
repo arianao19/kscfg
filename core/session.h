@@ -20,7 +20,7 @@ public:
     const std::string &current() const { return current_; }
 
     bool dirty() const { return current_ != base_; }
-    Error apply(const std::string &new_bytes);
+    void apply(const std::string &new_bytes);
     bool can_undo() const { return !undo_.empty(); }
     bool can_redo() const { return !redo_.empty(); }
     Error undo();

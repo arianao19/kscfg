@@ -42,12 +42,8 @@ TEST(posix_fs_roundtrip_and_errors) {
     CHECK(fs.create_exclusive(root + "/lock", "x").ok());
     Error busy = fs.create_exclusive(root + "/lock", "y");
     CHECK(busy.code == ERR_BUSY);
-    CHECK(fs.rename_replace(root + "/a/b/f.txt", root + "/a/b/g.txt").ok());
-    CHECK(!fs.stat(root + "/a/b/f.txt", &exists, &is_dir).ok() || !exists);
-    CHECK(fs.read_file(root + "/a/b/g.txt", &bytes).ok());
-    CHECK_EQ_STR(bytes, "hello\r\n");
-    CHECK(fs.remove_file(root + "/a/b/g.txt").ok());
-    CHECK(fs.remove_file(root + "/a/b/g.txt").ok()); // idempotent missing
+    CHECK(fs.remove_file(root + "/a/b/f.txt").ok());
+    CHECK(fs.remove_file(root + "/a/b/f.txt").ok()); // idempotent missing
 
     Error perm = fs.read_file(root + "/does-not-exist", &bytes);
     CHECK(perm.code == ERR_NOT_FOUND);

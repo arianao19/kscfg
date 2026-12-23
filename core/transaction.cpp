@@ -3,6 +3,8 @@
 
 #include <stdint.h>
 
+#include "adv360_catalog.h"
+
 namespace kinesis {
 
 std::string join_path(const std::string &a, const std::string &b) {
@@ -10,6 +12,15 @@ std::string join_path(const std::string &a, const std::string &b) {
     if (b.empty()) return a;
     if (a[a.size() - 1] == '/') return a + b;
     return a + "/" + b;
+}
+
+Error read_if_exists(FileSystem *fs, const std::string &path, std::string *bytes, bool *exists) {
+    bytes->clear();
+    bool is_dir = false;
+    Error e = fs->stat(path, exists, &is_dir);
+    if (!e.ok()) return e;
+    if (is_dir) *exists = false;
+    return *exists ? fs->read_file(path, bytes) : e;
 }
 
 namespace {
@@ -27,21 +38,191 @@ std::string strip_trailing_slash(const std::string &path) {
     return out;
 }
 
-Error write_journal(FileSystem *fs, const std::string &journal_path,
-                    const std::string &profile, const std::string &lock_id,
-                    const std::string &backup_dir, const std::vector<FileChange> &changes,
-                    const std::string &phase, const std::string &detail) {
-    std::string text = "version=1\nprofile=" + profile + "\nlock=" + lock_id + "\nbackup=" +
-                       backup_dir + "\nphase=" + phase + "\n";
-    for (size_t i = 0; i < changes.size(); ++i) {
-        text += "target=" + changes[i].rel_path + "\t" +
-                TransactionEngine::checksum_hex(changes[i].new_bytes) + "\n";
+// Holds write.lock for one attempt; every return path releases it.
+class WriteLock {
+public:
+    WriteLock(FileSystem *fs, const std::string &path) : fs_(fs), path_(path) {}
+    ~WriteLock() { fs_->remove_file(path_); }
+
+private:
+    WriteLock(const WriteLock &);
+    WriteLock &operator=(const WriteLock &);
+    FileSystem *fs_;
+    std::string path_;
+};
+
+Error cancelled_error() { return make_error(ERR_CANCELLED, "cancelled before device write"); }
+
+// One locked write: backup, in-place write, read-back. `step` names the running step and
+// `touched` counts the device files that may no longer hold their old bytes.
+class Attempt {
+public:
+    Attempt(FileSystem *fs, const TransactionRequest &req, const std::string &root,
+            const std::string &app, const std::string &lock_id, ProgressObserver *observer)
+        : step("backup"), touched(0), fs_(fs), req_(req), root_(root), app_(app),
+          lock_id_(lock_id), observer_(observer), old_(req.changes.size()) {}
+
+    Error run() {
+        Error e = make_backup_dir();
+        if (e.ok()) e = journal("backing-up", "");
+        if (e.ok()) e = backup();
+        if (e.ok()) e = write();
+        if (e.ok()) e = verify();
+        if (!e.ok()) return e;
+        step = "journal";
+        phase("written", req_.profile);
+        return journal("written", "");
     }
-    if (!detail.empty()) text += "detail=" + detail + "\n";
-    Error je = fs->write_file(journal_path, text);
-    if (je.ok()) je = fs->fsync_file(journal_path);
-    return je;
-}
+
+    // Puts back the old bytes of every touched file. False when any of them could not be restored.
+    bool rollback() {
+        bool ok = true;
+        for (size_t i = 0; i < touched; ++i) {
+            const std::string t = target(i);
+            Error e;
+            if (old_[i].present) {
+                e = fs_->write_file(t, old_[i].bytes);
+                if (e.ok()) e = fs_->fsync_file(t);
+            } else {
+                e = fs_->remove_file(t);
+            }
+            if (!e.ok()) ok = false;
+        }
+        return ok;
+    }
+
+    Error journal(const std::string &phase_name, const std::string &detail) {
+        std::string text = "version=1\nprofile=" + req_.profile + "\nlock=" + lock_id_ +
+                           "\nbackup=" + backup_dir + "\nphase=" + phase_name + "\n";
+        for (size_t i = 0; i < req_.changes.size(); ++i) {
+            text += "target=" + rel(i) + "\t" +
+                    TransactionEngine::checksum_hex(req_.changes[i].new_bytes) + "\n";
+        }
+        if (!detail.empty()) text += "detail=" + detail + "\n";
+        const std::string path = join_path(app_, "write.journal");
+        Error e = fs_->write_file(path, text);
+        if (e.ok()) e = fs_->fsync_file(path);
+        if (!e.ok()) return make_error(e.code, "journal write failed", 0, e.detail);
+        return e;
+    }
+
+    std::string backup_dir;
+    std::string step;
+    size_t touched;
+
+private:
+    struct OldFile {
+        bool present;
+        std::string bytes;
+        OldFile() : present(false) {}
+    };
+
+    const std::string &rel(size_t i) const { return req_.changes[i].rel_path; }
+    std::string target(size_t i) const { return join_path(root_, rel(i)); }
+    void phase(const std::string &name, const std::string &detail) {
+        if (observer_) observer_->on_phase(name, detail);
+    }
+    bool cancelled() { return observer_ && observer_->cancelled(); }
+
+    Error make_backup_dir() {
+        const std::string base = join_path(join_path(app_, "backups"), req_.timestamp);
+        for (int suffix = 0; suffix <= 999; ++suffix) {
+            const std::string dir = suffix ? base + "-" + format_uint(suffix) : base;
+            bool exists = false;
+            Error e = fs_->stat(dir, &exists, 0);
+            if (!e.ok()) return e;
+            if (exists) continue;
+            backup_dir = dir;
+            return fs_->make_dirs(dir);
+        }
+        return make_error(ERR_BUSY, "backup directory collision");
+    }
+
+    Error write_backup_file(const std::string &name, const std::string &bytes) {
+        const std::string path = join_path(backup_dir, name);
+        Error e = fs_->make_dirs(dirname_of(path));
+        if (e.ok()) e = fs_->write_file(path, bytes);
+        if (e.ok()) e = fs_->fsync_file(path);
+        if (e.ok()) e = fs_->fsync_dir(dirname_of(path));
+        if (!e.ok()) return make_error(e.code, "backup write failed", 0, name + ": " + e.detail);
+        return e;
+    }
+
+    Error backup() {
+        std::string manifest = "version=1\nprofile=" + req_.profile + "\n";
+        for (size_t i = 0; i < req_.changes.size(); ++i) {
+            phase("backing-up", rel(i));
+            if (cancelled()) return cancelled_error();
+            bool is_dir = false;
+            Error e = fs_->stat(target(i), &old_[i].present, &is_dir);
+            if (!e.ok()) return e;
+            if (is_dir) return make_error(ERR_INVALID_ARGUMENT, "target is a directory", 0, target(i));
+            if (old_[i].present) {
+                e = fs_->read_file(target(i), &old_[i].bytes);
+                if (!e.ok()) return e;
+            }
+            // Checked again under the lock: another kscfg may have written since the edit began.
+            if (req_.changes[i].has_base && old_[i].bytes != req_.changes[i].base_bytes) {
+                return make_error(ERR_CONFLICT, "file changed on disk", 0, rel(i));
+            }
+            if (!old_[i].present) {
+                manifest += "file=" + rel(i) + "\tabsent\n";
+                continue;
+            }
+            e = write_backup_file(rel(i), old_[i].bytes);
+            if (!e.ok()) return e;
+            manifest += "file=" + rel(i) + "\tpresent\t" +
+                        TransactionEngine::checksum_hex(old_[i].bytes) + "\n";
+        }
+        return write_backup_file("manifest.txt", manifest);
+    }
+
+    // Overwrites each target in place, like the official SmartSet app. The keyboard firmware is
+    // only known to accept in-place writes; the backup covers recovery.
+    Error write() {
+        phase("writing", "");
+        if (cancelled()) return cancelled_error();
+        Error e = journal("writing", "");
+        if (!e.ok()) return e;
+        step = "write";
+        for (size_t i = 0; i < req_.changes.size(); ++i) {
+            phase("writing", rel(i));
+            touched = i + 1;
+            e = fs_->write_file(target(i), req_.changes[i].new_bytes);
+            if (e.ok()) e = fs_->fsync_file(target(i));
+            if (!e.ok()) return make_error(e.code, "device write failed", 0, rel(i));
+        }
+        step = "dir-fsync";
+        for (size_t i = 0; i < req_.changes.size(); ++i) {
+            e = fs_->fsync_dir(dirname_of(target(i)));
+            if (!e.ok()) return make_error(e.code, "directory flush failed", 0, rel(i));
+        }
+        return Error();
+    }
+
+    Error verify() {
+        step = "readback";
+        phase("verifying", "");
+        Error e = journal("verifying", "");
+        if (!e.ok()) return e;
+        for (size_t i = 0; i < req_.changes.size(); ++i) {
+            std::string actual;
+            e = fs_->read_file(target(i), &actual);
+            if (!e.ok() || actual != req_.changes[i].new_bytes) {
+                return make_error(ERR_IO, "read-back verification failed", 0, rel(i));
+            }
+        }
+        return Error();
+    }
+
+    FileSystem *fs_;
+    const TransactionRequest &req_;
+    std::string root_;
+    std::string app_;
+    std::string lock_id_;
+    ProgressObserver *observer_;
+    std::vector<OldFile> old_;
+};
 
 } // namespace
 
@@ -233,219 +414,28 @@ Error TransactionEngine::execute(const TransactionRequest &request, TransactionR
     }
     if (!e.ok()) return e;
 
-    const std::string journal_path = join_path(app, "write.journal");
-    local.journal_path = journal_path;
-
-    // Ensure our app-data directories exist and the backup directory is fresh.
-    e = fs_->make_dirs(join_path(app, "backups"));
+    const WriteLock lock(fs_, lock_path);
+    Attempt attempt(fs_, request, root, app, lock_id, observer);
+    e = attempt.run();
+    // Callers read ERR_BUSY as "write lock held". We hold it here, so this is a busy file.
+    if (e.code == ERR_BUSY) e.code = ERR_IO;
+    local.backup_dir = attempt.backup_dir;
+    local.journal_path = join_path(app, "write.journal");
     if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return e;
-    }
-    std::string backup_dir = join_path(join_path(app, "backups"), request.timestamp);
-    bool backup_exists = false;
-    bool backup_is_dir = false;
-    e = fs_->stat(backup_dir, &backup_exists, &backup_is_dir);
-    if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return e;
-    }
-    int suffix = 0;
-    while (backup_exists) {
-        ++suffix;
-        if (suffix > 999) {
-            fs_->remove_file(lock_path);
-            return make_error(ERR_BUSY, "backup directory collision");
+        const bool restored = attempt.rollback();
+        attempt.journal("failed", attempt.step + (restored ? "" : " rollback-failed"));
+        if (attempt.touched > 0) {
+            e.message += restored ? "; the original files were put back"
+                                  : "; the original files could NOT be put back, restore the backup";
+            e.detail += " backup=" + attempt.backup_dir;
         }
-        char digits[8];
-        int n = 0;
-        int v = suffix;
-        do {
-            digits[n++] = static_cast<char>('0' + (v % 10));
-            v /= 10;
-        } while (v > 0 && n < static_cast<int>(sizeof(digits)));
-        std::string suffix_str;
-        while (n > 0) suffix_str.push_back(digits[--n]);
-        backup_dir = join_path(join_path(app, "backups"), request.timestamp + "-" + suffix_str);
-        e = fs_->stat(backup_dir, &backup_exists, &backup_is_dir);
-        if (!e.ok()) {
-            fs_->remove_file(lock_path);
-            return e;
+    } else {
+        for (size_t i = 0; i < request.changes.size(); ++i) {
+            local.written.push_back(request.changes[i].rel_path);
         }
     }
-    e = fs_->make_dirs(backup_dir);
-    if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return e;
-    }
-    local.backup_dir = backup_dir;
-    e = write_journal(fs_, journal_path, request.profile, lock_id, backup_dir, request.changes,
-                      "backing-up", "");
-    if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return make_error(e.code, "journal write failed");
-    }
-
-    // Phase 1: backup.
-    std::string manifest = "version=1\nprofile=" + request.profile + "\n";
-    std::vector<std::string> backup_dirs;
-    std::vector<bool> old_present(request.changes.size(), false);
-    std::vector<std::string> old_bytes_all(request.changes.size());
-    for (size_t i = 0; i < request.changes.size(); ++i) {
-        if (observer) {
-            observer->on_phase("backing-up", request.changes[i].rel_path);
-            if (observer->cancelled()) {
-                fs_->remove_file(lock_path);
-                return make_error(ERR_CANCELLED, "cancelled before device write");
-            }
-        }
-        const std::string rel = request.changes[i].rel_path;
-        const std::string target = join_path(root, rel);
-        bool exists = false;
-        bool is_dir = false;
-        e = fs_->stat(target, &exists, &is_dir);
-        if (!e.ok()) {
-            fs_->remove_file(lock_path);
-            return e;
-        }
-        if (is_dir) {
-            fs_->remove_file(lock_path);
-            return make_error(ERR_INVALID_ARGUMENT, "target is a directory", 0, target);
-        }
-        if (!exists) {
-            manifest += "file=" + rel + "\tabsent\n";
-            continue;
-        }
-        std::string old_bytes;
-        e = fs_->read_file(target, &old_bytes);
-        if (!e.ok()) {
-            fs_->remove_file(lock_path);
-            return e;
-        }
-        const std::string bpath = join_path(backup_dir, rel);
-        const std::string bparent = dirname_of(bpath);
-        e = fs_->make_dirs(bparent);
-        if (!e.ok()) {
-            fs_->remove_file(lock_path);
-            return e;
-        }
-        e = fs_->write_file(bpath, old_bytes);
-        if (!e.ok()) {
-            fs_->remove_file(lock_path);
-            return make_error(e.code, "backup write failed", 0, rel);
-        }
-        e = fs_->fsync_file(bpath);
-        if (!e.ok()) {
-            fs_->remove_file(lock_path);
-            return make_error(e.code, "backup flush failed", 0, rel);
-        }
-        backup_dirs.push_back(bparent);
-        old_present[i] = true;
-        old_bytes_all[i] = old_bytes;
-        manifest += "file=" + rel + "\tpresent\t" + checksum_hex(old_bytes) + "\n";
-    }
-    const std::string manifest_path = join_path(backup_dir, "manifest.txt");
-    e = fs_->write_file(manifest_path, manifest);
-    if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return make_error(e.code, "backup manifest write failed");
-    }
-    e = fs_->fsync_file(manifest_path);
-    if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return make_error(e.code, "backup manifest flush failed");
-    }
-    backup_dirs.push_back(backup_dir);
-    for (size_t i = 0; i < backup_dirs.size(); ++i) {
-        e = fs_->fsync_dir(backup_dirs[i]);
-        if (!e.ok()) {
-            fs_->remove_file(lock_path);
-            return make_error(e.code, "backup directory flush failed", 0, backup_dirs[i]);
-        }
-    }
-
-    if (observer) {
-        observer->on_phase("writing", "");
-        if (observer->cancelled()) {
-            fs_->remove_file(lock_path);
-            return make_error(ERR_CANCELLED, "cancelled before device write");
-        }
-    }
-    e = write_journal(fs_, journal_path, request.profile, lock_id, backup_dir, request.changes,
-                      "writing", "");
-    if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return make_error(e.code, "journal write failed");
-    }
-
-    // Phase 2: overwrite each target in place, like the official SmartSet app. The keyboard
-    // firmware is only known to accept in-place writes; the backup above covers recovery.
-    for (size_t i = 0; i < request.changes.size(); ++i) {
-        const std::string rel = request.changes[i].rel_path;
-        const std::string target = join_path(root, rel);
-        if (observer) observer->on_phase("writing", rel);
-        e = fs_->write_file(target, request.changes[i].new_bytes);
-        if (e.ok()) e = fs_->fsync_file(target);
-        if (!e.ok()) {
-            // Best effort: put back what this transaction already touched (0..i).
-            for (size_t k = 0; k <= i; ++k) {
-                const std::string t = join_path(root, request.changes[k].rel_path);
-                if (old_present[k]) {
-                    if (fs_->write_file(t, old_bytes_all[k]).ok()) fs_->fsync_file(t);
-                } else {
-                    fs_->remove_file(t);
-                }
-            }
-            write_journal(fs_, journal_path, request.profile, lock_id, backup_dir, request.changes,
-                          "failed", "write");
-            fs_->remove_file(lock_path);
-            return make_error(e.code, "device write failed", 0, rel + " backup=" + backup_dir);
-        }
-        local.written.push_back(rel);
-    }
-    for (size_t i = 0; i < request.changes.size(); ++i) {
-        const std::string parent = dirname_of(join_path(root, request.changes[i].rel_path));
-        e = fs_->fsync_dir(parent);
-        if (!e.ok()) {
-            write_journal(fs_, journal_path, request.profile, lock_id, backup_dir, request.changes,
-                          "failed", "dir-fsync");
-            fs_->remove_file(lock_path);
-            return make_error(e.code, "directory flush failed", 0, parent);
-        }
-    }
-
-    // Phase 4: read-back verification.
-    if (observer) observer->on_phase("verifying", "");
-    e = write_journal(fs_, journal_path, request.profile, lock_id, backup_dir, request.changes,
-                      "verifying", "");
-    if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return make_error(e.code, "journal write failed");
-    }
-    for (size_t i = 0; i < request.changes.size(); ++i) {
-        const std::string target = join_path(root, request.changes[i].rel_path);
-        std::string actual;
-        e = fs_->read_file(target, &actual);
-        if (!e.ok() || actual != request.changes[i].new_bytes) {
-            write_journal(fs_, journal_path, request.profile, lock_id, backup_dir, request.changes,
-                          "failed", "readback");
-            fs_->remove_file(lock_path);
-            if (result) *result = local;
-            return make_error(ERR_IO, "read-back verification failed", 0,
-                              request.changes[i].rel_path + " backup=" + backup_dir);
-        }
-    }
-
-    if (observer) observer->on_phase("written", request.profile);
-    e = write_journal(fs_, journal_path, request.profile, lock_id, backup_dir, request.changes,
-                      "written", "");
-    if (!e.ok()) {
-        fs_->remove_file(lock_path);
-        return make_error(e.code, "journal finalization failed");
-    }
-    fs_->remove_file(lock_path);
     if (result) *result = local;
-    return Error();
+    return e;
 }
 
 } // namespace kinesis

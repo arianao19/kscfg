@@ -180,3 +180,25 @@ TEST(layout_disabled_macro_not_counted) {
     CHECK_EQ_INT(layout.enabled_macro_count(0), 1);
     CHECK_EQ_INT(layout.enabled_macro_count_all(), 1);
 }
+
+TEST(layout_disable_covers_older_duplicates) {
+    Adv360Layout l = Adv360Layout::parse("<base>\n[a]>[b]\n[a]>[c]\n{q}>{x}\n{q}>{y}\n");
+    CHECK(l.disable_binding(0, "a").ok());
+    CHECK(!l.find_effective_binding(0, "a", 0));
+    CHECK(l.disable_macro(0, "q", "").ok());
+    CHECK_EQ_STR(l.serialize(), "<base>\n*[a]>[b]\n*[a]>[c]\n*{q}>{x}\n*{q}>{y}\n");
+}
+
+TEST(layout_commented_header_does_not_start_a_layer) {
+    // Official loader: only a line that starts with '<' is a header.
+    Adv360Layout l = Adv360Layout::parse("<base>\n[a]>[b]\n*<fn1>\n[c]>[d]\n");
+    CHECK(l.find_effective_binding(0, "c", 0));
+    CHECK(l.line(2).entry.kind == ADV360_ENTRY_UNPARSED);
+}
+
+TEST(layout_survives_a_line_of_only_stars) {
+    const std::string stars(2000000, '*');
+    Adv360Layout l = Adv360Layout::parse(stars + "[a]>[b]\n" + stars);
+    CHECK_EQ_INT(l.line_count(), 2);
+    CHECK(l.line(0).entry.disabled);
+}

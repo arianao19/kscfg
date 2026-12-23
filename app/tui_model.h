@@ -50,7 +50,9 @@ enum TuiMode {
     TUI_PROMPT,
     TUI_PRESET,
     TUI_BACKUP,
-    TUI_CONFIRM_RELOAD
+    TUI_CONFIRM_RELOAD,
+    TUI_CONFIRM_UNLOCK,
+    TUI_CONFIRM_QUIT
 };
 
 enum TuiPromptKind {
@@ -105,6 +107,9 @@ private:
     int preset_selected_;
     std::vector<std::string> backup_entries_;
     int backup_selected_;
+    mutable int backup_scroll_;
+    mutable int confirm_scroll_;
+    std::vector<std::string> lock_info_;
 
     void build_positions();
     void set_status(const std::string &s) { status_ = s; }
@@ -116,6 +121,7 @@ private:
     void open_picker();
     void assign_picker_action();
     void start_write();
+    void start_unlock();
     void confirm_write(const std::string &timestamp);
     void open_prompt(TuiPromptKind kind, const std::string &title);
     void submit_prompt();
@@ -129,7 +135,8 @@ private:
     std::vector<std::string> render_prompt(int rows, int cols) const;
     std::vector<std::string> render_preset(int rows, int cols) const;
     std::vector<std::string> render_backup(int rows, int cols) const;
-    std::vector<std::string> render_confirm_reload(int rows, int cols) const;
+    std::vector<std::string> render_question(const std::vector<std::string> &text, int rows,
+                                             int cols) const;
 };
 
 // First volume that looks like an Advantage 360 v-Drive, ADV360-labelled ones first.

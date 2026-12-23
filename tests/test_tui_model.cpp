@@ -267,3 +267,117 @@ TEST(tui_settings_write_refused_with_keyboard_hint) {
     CHECK(!ws.settings_dirty());
     CHECK_EQ_STR(fs.get_file("/dev/settings/settings.txt"), before);
 }
+
+TEST(tui_quit_asks_when_any_profile_has_unwritten_edits) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    TuiModel m(&ws, 1);
+    CHECK(m.init().ok());
+    CHECK(ws.set_remap(2, 0, "a", "b").ok()); // not the profile on screen
+    m.handle_key(TuiKey::character('q'), "t");
+    CHECK(!m.quit());
+    CHECK(m.mode() == TUI_CONFIRM_QUIT);
+    m.handle_key(TuiKey::character('n'), "t");
+    CHECK(m.mode() == TUI_BROWSE);
+    m.handle_key(TuiKey::character('q'), "t");
+    m.handle_key(TuiKey::character('y'), "t");
+    CHECK(m.quit());
+}
+
+TEST(tui_unlock_shows_the_lock_and_asks) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    TuiModel m(&ws, 1);
+    CHECK(m.init().ok());
+    m.handle_key(TuiKey::character('L'), "t");
+    CHECK_EQ_STR(m.status(), "no write lock");
+    fs.add_file("/app/write.lock", "id=x\n");
+    fs.add_file("/app/write.journal", "phase=writing\nbackup=/app/backups/b1\n");
+    m.handle_key(TuiKey::character('L'), "t");
+    CHECK(fs.has_file("/app/write.lock"));
+    CHECK(lines_contain(m.render_lines(24, 80), "/app/backups/b1"));
+    m.handle_key(TuiKey::special(TuiKey::ESC), "t");
+    CHECK(fs.has_file("/app/write.lock"));
+    m.handle_key(TuiKey::character('L'), "t");
+    m.handle_key(TuiKey::character('y'), "t");
+    CHECK(!fs.has_file("/app/write.lock"));
+}
+
+TEST(tui_review_can_reach_every_diff_line_and_always_shows_the_question) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    CHECK(ws.apply_preset(1, "dvorak").ok());
+    TuiModel m(&ws, 1);
+    CHECK(m.init().ok());
+    m.handle_key(TuiKey::character('w'), "t");
+    const std::vector<FileDiffPreview> all = ws.preview(1);
+    std::vector<std::string> seen;
+    for (int i = 0; i < 60; ++i) {
+        const std::vector<std::string> lines = m.render_lines(24, 80);
+        CHECK_EQ_INT(lines.size(), 24);
+        CHECK(lines_contain(lines, "Apply? [y/N]"));
+        seen.insert(seen.end(), lines.begin(), lines.end());
+        m.handle_key(TuiKey::character('j'), "t");
+    }
+    CHECK(lines_contain(m.render_lines(24, 80), "0 more below"));
+    for (size_t r = 0; r < all[0].rows.size(); ++r) {
+        if (all[0].rows[r].kind == DiffLine::INSERT_LINE) {
+            CHECK(lines_contain(seen, "+ " + all[0].rows[r].text));
+        }
+    }
+}
+
+TEST(tui_backup_list_scrolls_with_newest_first) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    for (char a = '1'; a <= '3'; ++a) {
+        for (char b = '0'; b <= '9'; ++b) {
+            fs.add_file(std::string("/app/backups/2026-") + a + b + "/manifest.txt", "x");
+        }
+    }
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    TuiModel m(&ws, 1);
+    CHECK(m.init().ok());
+    m.handle_key(TuiKey::character('b'), "t");
+    CHECK(lines_contain(m.render_lines(24, 80), "> 2026-39"));
+    for (int i = 0; i < 40; ++i) m.handle_key(TuiKey::special(TuiKey::DOWN), "t");
+    CHECK(lines_contain(m.render_lines(24, 80), "> 2026-10"));
+}
+
+TEST(tui_macro_tokens_follow_the_cli_rules_and_file_text_cannot_drive_the_terminal) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    TuiModel m(&ws, 1);
+    CHECK(m.init().ok());
+    m.handle_key(TuiKey::character('m'), "t");
+    const std::string text = "q - h,i {s5}";
+    for (size_t i = 0; i < text.size(); ++i) m.handle_key(TuiKey::character(text[i]), "t");
+    m.handle_key(TuiKey::special(TuiKey::ENTER), "t");
+    CHECK(ws.layout(1).serialize().find("{q}>{h}{i}{s5}") != std::string::npos);
+    CHECK_EQ_STR(printable("a\x1b[2Kb"), "a?[2Kb");
+}
+
+TEST(tui_review_fits_short_terminals) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    CHECK(ws.apply_preset(1, "dvorak").ok());
+    TuiModel m(&ws, 1);
+    CHECK(m.init().ok());
+    m.handle_key(TuiKey::character('w'), "t");
+    for (int rows = 5; rows <= 12; ++rows) {
+        const std::vector<std::string> lines = m.render_lines(rows, 80);
+        CHECK_EQ_INT(lines.size(), rows);
+        CHECK(lines_contain(lines, "Apply? [y/N]"));
+    }
+}

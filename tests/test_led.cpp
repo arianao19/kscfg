@@ -49,7 +49,7 @@ TEST(led_upsert_replaces_matching_line_and_preserves_others) {
     CHECK_EQ_STR(f.serialize(), "keep\r\n[IND1]>[caps][10][20][30]\r\n[IND2]>[null]\n");
     e = f.upsert_line(1, "prof", true, 4, 5, 6);
     CHECK(e.ok());
-    CHECK_EQ_STR(f.serialize(), "keep\r\n[IND1]>[caps][10][20][30]\r\n[IND2]>[null]\n[IND2]>[prof][4][5][6]\r\n");
+    CHECK_EQ_STR(f.serialize(), "keep\r\n[IND1]>[caps][10][20][30]\r\n[IND2]>[prof][4][5][6]\n");
     CHECK(!f.upsert_line(6, "caps", true, 0, 0, 0).ok());
     CHECK(!f.upsert_line(0, "bogus", true, 0, 0, 0).ok());
     CHECK(!f.upsert_line(0, "caps", true, 300, 0, 0).ok());
@@ -63,3 +63,15 @@ TEST(led_upsert_keeps_factory_lowercase_spelling) {
                  "[ind1]>[caps][255][255][255]\r\n[ind3]>[lay1][255][255][0]\r\n[ind5]>[nmlk][1][2][3]\r\n");
 }
 
+
+TEST(led_upsert_leaves_one_function_per_indicator) {
+    // The last line for an indicator wins, so switching back to caps must drop the prof line.
+    Adv360LedFile f = Adv360LedFile::parse("[IND1]>[caps][1][1][1]\n[IND2]>[batt]\n[IND1]>[prof][2][2][2]\n");
+    CHECK(f.upsert_line(0, "caps", true, 3, 3, 3).ok());
+    CHECK_EQ_STR(f.serialize(), "[IND1]>[caps][3][3][3]\n[IND2]>[batt]\n");
+    // Layer colours live side by side.
+    CHECK(f.upsert_line(0, "layd", true, 4, 4, 4).ok());
+    CHECK(f.upsert_line(0, "lay1", true, 5, 5, 5).ok());
+    CHECK_EQ_STR(f.serialize(),
+                 "[IND1]>[layd][4][4][4]\n[IND2]>[batt]\n[IND1]>[lay1][5][5][5]\n");
+}

@@ -109,7 +109,7 @@ bool next_key(TuiKey *key, bool *ctrl_c) {
         if (count == 0 || rec.EventType != KEY_EVENT || !rec.Event.KeyEvent.bKeyDown) continue;
         const KEY_EVENT_RECORD &k = rec.Event.KeyEvent;
         const int vk = k.wVirtualKeyCode;
-        if ((k.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) && k.uChar.AsciiChar == 3) {
+        if ((k.dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) && k.uChar.UnicodeChar == 3) {
             *ctrl_c = true;
             return false;
         }
@@ -121,9 +121,10 @@ bool next_key(TuiKey *key, bool *ctrl_c) {
         if (vk == VK_ESCAPE) { *key = TuiKey::special(TuiKey::ESC); return true; }
         if (vk == VK_BACK) { *key = TuiKey::special(TuiKey::BACKSPACE); return true; }
         if (vk == VK_TAB) { *key = TuiKey::special(TuiKey::TAB); return true; }
-        const char ch = k.uChar.AsciiChar;
+        // Not AsciiChar: its low byte would turn other scripts' letters into commands.
+        const wchar_t ch = k.uChar.UnicodeChar;
         if (ch == 3) { *ctrl_c = true; return false; }
-        if (ch >= 32 && ch < 127) { *key = TuiKey::character(ch); return true; }
+        if (ch >= 32 && ch < 127) { *key = TuiKey::character(static_cast<char>(ch)); return true; }
     }
 }
 

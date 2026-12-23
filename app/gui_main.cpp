@@ -264,6 +264,7 @@ public:
         label_->align(FL_ALIGN_WRAP | FL_ALIGN_INSIDE);
         cancel_ = new Fl_Button(170, 84, 100, 28, "Cancel");
         cancel_->callback(cancel_cb, this);
+        win_->callback(cancel_cb, this); // closing it must not unlock the main window mid-write
         win_->end();
         win_->set_modal();
         win_->show();
@@ -282,7 +283,7 @@ public:
         if (!label_) return;
         std::string text = phase;
         if (!detail.empty()) text += ": " + detail;
-        text += canceled_ ? " (cancelling before destructive rename...)" : "";
+        text += canceled_ ? " (cancelling before device write...)" : "";
         label_->copy_label(text.c_str());
         Fl::check();
     }
@@ -616,9 +617,18 @@ int profile_choice_index(const GuiState *g, int profile) {
     return g->legacy ? profile - g->lws.first_profile() : profile;
 }
 
-void gui_open(GuiState *g, const std::string &path) {
+// True when no draft would be lost, or the user agrees to lose it.
+bool may_discard_drafts(GuiState *g, const char *action) {
+    if (!g->opened || !(g->legacy ? g->lws.has_unsaved() : g->ws.has_unsaved())) return true;
+    return fl_choice("Some edits are not written to the keyboard yet. %s and lose them?",
+                     "Keep editing", "Discard edits", 0, action) == 1;
+}
+
+// `known` is the model when the caller already identified it (Scan, by volume label).
+void gui_open(GuiState *g, const std::string &path, const DeviceDescriptor *known) {
+    if (!may_discard_drafts(g, "Open")) return;
     std::string why;
-    const DeviceDescriptor *d = detect_model(g, path, &why);
+    const DeviceDescriptor *d = known ? known : detect_model(g, path, &why);
     if (!d) {
         set_status(g, why);
         fl_message("%s", why.c_str());
@@ -671,7 +681,7 @@ void gui_open(GuiState *g, const std::string &path) {
 void cb_open(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     const std::string path = g->source->value() ? g->source->value() : "";
-    gui_open(g, path);
+    gui_open(g, path, 0);
 }
 
 // Official app finds the v-Drive by its ADV360 label; prefer those, keep the folder fallback.
@@ -709,7 +719,8 @@ void cb_scan(Fl_Widget *, void *data) {
         }
         if (!ok) continue;
         g->source->value(base.c_str());
-        gui_open(g, base);
+        if (d && g->model_choice) g->model_choice->value(0); // the label decides, not an old choice
+        gui_open(g, base, d);
         return;
     }
     const std::string msg = "No SmartSet v-Drive detected. " +
@@ -1067,10 +1078,6 @@ void cb_led(Fl_Widget *, void *data) {
         }
         has_rgb = true;
     }
-    if (!has_rgb && func != "batt" && func != "null" && func != "game") {
-        fl_alert("rgb is required for this LED function");
-        return;
-    }
     Error e = g->ws.set_led(g->profile, ind - 1, func, has_rgb, r, g2, b);
     if (!e.ok()) { show_error(g, e); return; }
     refresh_list(g);
@@ -1193,7 +1200,7 @@ void undo_or_redo(GuiState *g, bool undo) {
     if (!can_edit(g, false)) return;
     Error e;
     if (g->legacy) e = undo ? g->lws.undo(g->profile) : g->lws.redo(g->profile);
-    else e = undo ? g->ws.undo_layout(g->profile) : g->ws.redo_layout(g->profile);
+    else e = undo ? g->ws.undo(g->profile) : g->ws.redo(g->profile);
     if (!e.ok()) {
         set_status(g, e.message);
         return;
@@ -1274,6 +1281,9 @@ void cb_write(Fl_Widget *, void *data) {
             if (d.kind == DiffLine::DELETE_LINE) { msg << "- " << d.text << "\n"; ++shown; }
             else if (d.kind == DiffLine::INSERT_LINE) { msg << "+ " << d.text << "\n"; ++shown; }
         }
+        if (previews[i].changed_lines > shown) {
+            msg << "... " << (previews[i].changed_lines - shown) << " more changed line(s) not shown\n";
+        }
     }
     int warnings = 0;
     for (size_t i = 0; i < r.issues.size(); ++i) {
@@ -1335,6 +1345,12 @@ void cb_write(Fl_Widget *, void *data) {
     refresh_list(g);
     show_post_write_verified(g, plan, res);
     set_status(g, "written and verified; backup " + res.backup_dir + " - " + reload);
+}
+
+void cb_main_window(Fl_Widget *w, void *data) {
+    // FLTK also calls this for Esc, which should only close dialogs.
+    if (Fl::event() == FL_SHORTCUT && Fl::event_key() == FL_Escape) return;
+    if (may_discard_drafts(static_cast<GuiState *>(data), "Quit")) w->hide();
 }
 
 void auto_close_cb(void *) {
@@ -1515,6 +1531,7 @@ int main(int argc, char **argv) {
     }
 
     g.window = new Fl_Window(1200, 800, "kscfg (community)");
+    g.window->callback(cb_main_window, &g);
     g.window->begin();
 
     g.source = new Fl_Input(80, 10, 560, 26, "Source:");
@@ -1633,7 +1650,7 @@ int main(int argc, char **argv) {
 
     if (!initial_source.empty()) {
         g.source->value(initial_source.c_str());
-        gui_open(&g, initial_source);
+        gui_open(&g, initial_source, 0);
     }
     const char *autoclose = std::getenv("KINESIS_GUI_AUTOCLOSE_MS");
     if (autoclose != 0) {
