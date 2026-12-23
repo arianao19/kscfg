@@ -22,7 +22,7 @@ artifacts (`build/kscfg-cli`, `build/kscfg-tui`, `build/kscfg-gui`) plus recorde
   runtime dylibs are system-only, stages `dist/kscfg-0.2.0-macos-universal/` (+ zip when `zip`
   exists), and `scripts/release_manifest.sh` refreshes SHA-256 checksums.
 - macOS x86_64 10.6.8: cross-compiled with user-supplied 10.6 SDK + libstdc++ and FLTK 1.3.11;
-  101 tests/2854 checks + GUI verified inside SnowLeopard 10.6.8 UTM VM.
+  144 tests/4100 checks + GUI verified inside SnowLeopard 10.6.8 UTM VM.
 - Linux/BSD: source builds (Makefile) with POSIX platform; verified in modern Debian and old
   Debian 4.0 etch (glibc 2.3.6, GCC 4.1.2 C++98), FreeBSD 13.0 and OpenBSD 8.0 VMs.
 
@@ -36,7 +36,7 @@ artifacts (`build/kscfg-cli`, `build/kscfg-tui`, `build/kscfg-gui`) plus recorde
 | FreeBSD 13.0 arm64 VM (disposable) | tests + CLI/TUI + smoke |
 | OpenBSD 8.0 arm64 VM (disposable) | tests + CLI/TUI + smoke |
 | Windows XP i686 (actual UTM guest, disposable clone) | CLI inspect/edit/backup/validate, TUI, GUI verified |
-| Snow Leopard 10.6.8 VM (disposable) | cross-built x86_64 slice: 101 tests/2854 checks, CLI/TUI, GUI launched on actual 10.6.8 |
+| Snow Leopard 10.6.8 VM (disposable) | cross-built x86_64 slice: 144 tests/4100 checks, CLI/TUI, GUI launched on actual 10.6.8 |
 | Kinesis hardware | not performed; read-only-first checklist in `docs/testing/hardware-checklist.md` |
 
 ## Release gates (remaining)

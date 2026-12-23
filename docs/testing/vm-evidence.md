@@ -36,8 +36,13 @@ not edited. No Kinesis v-Drive/device was mounted or written during these runs.
 
 - VM booted to 10.6.8 desktop (`OS X 10.6.8` volume), Terminal usable; no `/Developer`, no
   `gcc/g++/make/clang` in the guest.
-- Therefore 10.6 build/runtime proof remains pending: needs the 10.6 SDK/libstdc++ toolchain
-  (host clang can emit an x86_64 10.6-targeted Mach-O but links libc++, which 10.6 lacks).
+- Built on the host instead, with the 10.6 SDK (`scripts/build/macos_x86_64_106.sh`, see
+  `legacy-audits.md`).
+- 2026-12-23, as a normal user in the guest: 144 tests / 4100 checks, all four smoke scripts, TUI
+  edit and quit prompt, GUI with the keyboard artwork.
+- Eject on a USB FAT drive: `unmount(2)` fails with EPERM, `kscfg-cli eject` (diskutil) works, a
+  folder inside the drive is refused, a drive in use reports failure and stays mounted. Same
+  results on macOS 27.2.1, where it also ejected a real Adv360 v-Drive.
 
 ## Host (macOS 27.2.1 arm64, M6)
 

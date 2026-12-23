@@ -43,14 +43,14 @@ Advantage 360 v-Drive files are verified; no write has been tested on a real key
 - FreeBSD 13.0 arm64 and OpenBSD 8.0 arm64: tests 78/2430 (then) + CLI/TUI/smoke pass, UTM
   disposable VMs.
 - Windows XP i686 real guest (UTM disposable clone + test ISO): CLI edit/backup/validate, Win32
-  console TUI, FLTK GUI verified. Modern Windows x64 build and 10.6 x86_64 build remain open.
+  console TUI, FLTK GUI verified. Modern Windows x64 build remains open.
 
 ## Residual risks
 
 - Real firmware behavior (macro playback, tap-and-hold timing, empty-file regeneration, LED
   electrical behavior) and USB/FAT timing/cache/eject quirks cannot be fully emulated.
 - Other Kinesis models and Advantage360 Pro (ZMK Studio) have not been hardware-tested.
-- SnowLeopard 10.6 VM has no compiler/Xcode; 10.6 runtime verification is pending toolchain.
+- 10.6.8 is verified in a VM with a build made on a modern Mac, not on real hardware of that age.
 
 ## First use on a real keyboard
 

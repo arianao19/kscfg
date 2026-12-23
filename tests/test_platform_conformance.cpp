@@ -53,6 +53,10 @@ TEST(posix_env_contract) {
     CHECK(posix_list_volumes(&volumes).ok());
     CHECK(!volumes.empty());
     CHECK(!posix_eject_volume("/definitely-not-mounted-kinesis").ok());
+#if defined(__APPLE__)
+    // A folder on some disk must never eject that disk.
+    CHECK_EQ_INT(posix_eject_volume("/usr/lib").code, ERR_INVALID_ARGUMENT);
+#endif
 }
 
 TEST(posix_fs_directory_atomic_and_exclusive_contract) {

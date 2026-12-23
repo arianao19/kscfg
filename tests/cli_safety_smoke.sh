@@ -3,7 +3,7 @@
 # A mistyped or incomplete command must never write to the keyboard files.
 set -eu
 cli="$(pwd)/build/kscfg-cli"
-tmp="$(mktemp -d)"
+tmp="$(mktemp -d "${TMPDIR:-/tmp}/kscfg-safety-XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 dev="$tmp/dev"; app="$tmp/app"
 mkdir -p "$dev/layouts" "$dev/lighting" "$dev/settings" "$tmp/se2/active"

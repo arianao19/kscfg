@@ -9,6 +9,12 @@
 #include <string>
 #include <vector>
 
+#if defined(__APPLE__)
+#include <climits>
+#include <crt_externs.h>
+#include <spawn.h>
+#include <sys/wait.h>
+#endif
 #include <sys/mount.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -129,6 +135,31 @@ Error posix_eject_volume(const std::string &mount_path) {
 #if defined(__linux__)
     if (umount2(mount_path.c_str(), 0) != 0) {
         return posix_error_from_errno(errno, "unmount failed", mount_path);
+    }
+#elif defined(__APPLE__)
+    // unmount(2) is refused for volumes the system mounted, so ask diskutil. It ejects a whole
+    // disk: insist on a mount point, never the disk that merely holds this folder.
+    struct statfs fs;
+    char resolved[PATH_MAX];
+    if (!realpath(mount_path.c_str(), resolved) || statfs(resolved, &fs) != 0) {
+        return posix_error_from_errno(errno, "eject failed", mount_path);
+    }
+    if (std::strcmp(resolved, fs.f_mntonname) != 0) {
+        return make_error(ERR_INVALID_ARGUMENT, "not a mounted volume", 0, mount_path);
+    }
+    char tool[] = "/usr/sbin/diskutil";
+    char verb[] = "eject";
+    char *argv[] = {tool, verb, resolved, 0};
+    pid_t pid = 0;
+    const int spawn_error = posix_spawn(&pid, tool, 0, 0, argv, *_NSGetEnviron());
+    if (spawn_error != 0) return posix_error_from_errno(spawn_error, "eject failed", mount_path);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return posix_error_from_errno(errno, "eject failed", mount_path);
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return make_error(ERR_IO, "eject failed; close programs using the drive or eject it in Finder",
+                          0, mount_path);
     }
 #else
     if (unmount(mount_path.c_str(), 0) != 0) {

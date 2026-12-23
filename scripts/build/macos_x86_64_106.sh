@@ -39,5 +39,6 @@ CORE=(core/line_document.cpp core/adv360_catalog.cpp core/adv360_layout.cpp core
 clang++ "${FLAGS[@]}" "${CORE[@]}" app/cli_main.cpp -o "$OUT/kscfg-cli"
 clang++ "${FLAGS[@]}" "${CORE[@]}" app/tui_model.cpp app/tui_main.cpp -o "$OUT/kscfg-tui"
 clang++ "${FLAGS[@]}" "${CORE[@]}" -isystem "$FLTK_SRC" -isystem "$FLTK_BUILD" app/gui_main.cpp \
-  -o "$OUT/kscfg-gui" "$FLTK_BUILD/lib/libfltk.a" -lpthread -framework Cocoa -framework Carbon -framework ApplicationServices
+  -o "$OUT/kscfg-gui" "$FLTK_BUILD/lib/libfltk_images.a" "$FLTK_BUILD/lib/libfltk_png.a" \
+  "$FLTK_BUILD/lib/libfltk_jpeg.a" "$FLTK_BUILD/lib/libfltk_z.a" "$FLTK_BUILD/lib/libfltk.a" -lpthread -framework Cocoa -framework Carbon -framework ApplicationServices
 echo "built 10.6 x86_64 slice: $OUT/kscfg-cli $OUT/kscfg-tui $OUT/kscfg-gui"
