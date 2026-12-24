@@ -1,0 +1,58 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// A 16-key ZMK Studio keyboard for the simulator. It presses key 0 for the first 12 seconds and
+// after that its own Studio unlock key (15) every 2 seconds. The reserved layer makes the firmware
+// report unsaved changes until the first save, as real keyboards with spare layers do.
+#include <dt-bindings/zmk/keys.h>
+#include <dt-bindings/zmk/bt.h>
+#include <behaviors.dtsi>
+#include <physical_layouts.dtsi>
+#include <dt-bindings/zmk/kscan_mock.h>
+#include <dt-bindings/zmk/matrix_transform.h>
+#define UNLOCK ZMK_MOCK_PRESS(1,7,2000) ZMK_MOCK_RELEASE(1,7,50)
+#define X10(a) a a a a a a a a a a
+/ {
+    chosen { zmk,physical-layout = &pl; zmk,studio-rpc-uart = &uart1; };
+    tf: tf {
+        compatible = "zmk,matrix-transform";
+        rows = <2>;
+        columns = <8>;
+        map = <RC(0,0) RC(0,1) RC(0,2) RC(0,3) RC(0,4) RC(0,5) RC(0,6) RC(0,7) RC(1,0) RC(1,1) RC(1,2) RC(1,3) RC(1,4) RC(1,5) RC(1,6) RC(1,7)>;
+    };
+    pl: pl {
+        compatible = "zmk,physical-layout";
+        display-name = "Emulated";
+        transform = <&tf>;
+        kscan = <&kscan>;
+        keys =
+            <&key_physical_attrs 100 100 0 0 0 0 0>,
+            <&key_physical_attrs 100 100 100 0 0 0 0>,
+            <&key_physical_attrs 100 100 200 0 0 0 0>,
+            <&key_physical_attrs 100 100 300 0 0 0 0>,
+            <&key_physical_attrs 100 100 400 0 0 0 0>,
+            <&key_physical_attrs 100 100 500 0 0 0 0>,
+            <&key_physical_attrs 100 100 600 0 0 0 0>,
+            <&key_physical_attrs 100 100 700 0 0 0 0>,
+            <&key_physical_attrs 100 100 0 100 0 0 0>,
+            <&key_physical_attrs 100 100 100 100 0 0 0>,
+            <&key_physical_attrs 100 100 200 100 0 0 0>,
+            <&key_physical_attrs 100 100 300 100 0 0 0>,
+            <&key_physical_attrs 100 100 400 100 0 0 0>,
+            <&key_physical_attrs 100 100 500 100 0 0 0>,
+            <&key_physical_attrs 100 100 600 100 0 0 0>,
+            <&key_physical_attrs 100 100 700 100 0 0 0>;
+    };
+    keymap {
+        compatible = "zmk,keymap";
+        base { display-name = "Base"; bindings = <&kp Q &kp W &kp E &bt BT_NXT &kp T &kp Y &kp U &kp I &kp A &kp S &kp D &kp F &kp G &mo 1 &lt 2 SPACE &studio_unlock>; };
+        fn { display-name = "Fn"; bindings = <&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans>; };
+        num { display-name = "Num"; bindings = <&trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans &trans>; };
+        spare { status = "reserved"; };
+    };
+};
+&uart1 { status = "okay"; };
+&kscan {
+    /delete-property/ exit-after;
+    rows = <2>;
+    columns = <8>;
+    events = <ZMK_MOCK_PRESS(0,0,12000) ZMK_MOCK_RELEASE(0,0,50) X10(X10(UNLOCK))>;
+};

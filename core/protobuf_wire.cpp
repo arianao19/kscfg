@@ -58,9 +58,10 @@ bool pb_read_varint(const std::string &data, size_t *pos, uint32_t *value) {
     uint32_t result = 0;
     int shift = 0;
     size_t p = *pos;
-    while (p < data.size() && shift <= 28) {
+    // A negative int32 is sent as ten bytes; the bits above 32 carry nothing.
+    while (p < data.size() && shift <= 63) {
         unsigned char b = static_cast<unsigned char>(data[p++]);
-        result |= static_cast<uint32_t>(b & 0x7F) << shift;
+        if (shift <= 28) result |= static_cast<uint32_t>(b & 0x7F) << shift;
         if ((b & 0x80) == 0) {
             *pos = p;
             *value = result;

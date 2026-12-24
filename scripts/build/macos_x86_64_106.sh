@@ -35,7 +35,7 @@ if [ ! -f "$FLTK_BUILD/lib/libfltk.a" ]; then
 fi
 cd "$root"
 FLAGS=(-std=c++03 -O2 -g -target x86_64-apple-darwin10 -mmacosx-version-min=10.6 -isysroot "$SDK" -stdlib=libstdc++ -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -fno-exceptions -fno-rtti -Wno-deprecated -I. -Icore -Itests)
-CORE=(core/line_document.cpp core/adv360_catalog.cpp core/adv360_layout.cpp core/adv360_led.cpp core/adv360_settings.cpp core/adv360_validate.cpp core/descriptor.cpp core/device_registry.cpp core/legacy_format.cpp core/family_catalog.cpp core/legacy_workspace.cpp core/presets.cpp core/protobuf_wire.cpp core/zmk_studio.cpp core/workspace.cpp core/diff.cpp core/session.cpp core/transaction.cpp platform/posix/posix_fs.cpp platform/posix/posix_env.cpp platform/posix/posix_serial.cpp)
+CORE=(core/line_document.cpp core/adv360_catalog.cpp core/adv360_layout.cpp core/adv360_led.cpp core/adv360_settings.cpp core/adv360_validate.cpp core/descriptor.cpp core/device_registry.cpp core/legacy_format.cpp core/family_catalog.cpp core/legacy_workspace.cpp core/presets.cpp core/protobuf_wire.cpp core/zmk_studio.cpp core/zmk_edit.cpp core/workspace.cpp core/diff.cpp core/session.cpp core/transaction.cpp platform/posix/posix_fs.cpp platform/posix/posix_env.cpp platform/posix/posix_serial.cpp)
 clang++ "${FLAGS[@]}" "${CORE[@]}" app/cli_main.cpp -o "$OUT/kscfg-cli"
 clang++ "${FLAGS[@]}" "${CORE[@]}" app/tui_model.cpp app/tui_main.cpp -o "$OUT/kscfg-tui"
 clang++ "${FLAGS[@]}" "${CORE[@]}" -isystem "$FLTK_SRC" -isystem "$FLTK_BUILD" app/gui_main.cpp \

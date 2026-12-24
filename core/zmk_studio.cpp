@@ -182,6 +182,92 @@ Error zmk_parse_keymap(const std::string &message, ZmkKeymap *out) {
     return Error();
 }
 
+namespace {
+void parse_params(const std::string &message, std::vector<ZmkParam> *out) {
+    ZmkParam p;
+    size_t pos = 0;
+    PbField f;
+    while (pb_next_field(message, &pos, &f)) {
+        if (f.field == 1 && f.wire_type == 2) p.name = f.bytes;
+        else if (f.field == 2) p.kind = ZmkParam::NIL;
+        else if (f.field == 3 && f.wire_type == 0) {
+            p.kind = ZmkParam::CONSTANT;
+            p.constant = f.uint_value;
+        } else if (f.field == 4 && f.wire_type == 2) {
+            p.kind = ZmkParam::RANGE;
+            size_t rp = 0;
+            PbField r;
+            while (pb_next_field(f.bytes, &rp, &r)) {
+                if (r.field == 1 && r.wire_type == 0) p.min = static_cast<int32_t>(r.uint_value);
+                else if (r.field == 2 && r.wire_type == 0) p.max = static_cast<int32_t>(r.uint_value);
+            }
+        } else if (f.field == 5) p.kind = ZmkParam::HID_USAGE;
+        else if (f.field == 6) p.kind = ZmkParam::LAYER;
+    }
+    out->push_back(p);
+}
+
+void parse_behavior(const std::string &message, ZmkBehavior *out) {
+    size_t pos = 0;
+    PbField f;
+    while (pb_next_field(message, &pos, &f)) {
+        if (f.field == 1 && f.wire_type == 0) out->id = f.uint_value;
+        else if (f.field == 2 && f.wire_type == 2) out->name = f.bytes;
+        else if (f.field == 3 && f.wire_type == 2) {
+            ZmkParamSet set;
+            size_t sp = 0;
+            PbField sf;
+            while (pb_next_field(f.bytes, &sp, &sf)) {
+                if (sf.field == 1 && sf.wire_type == 2) parse_params(sf.bytes, &set.param1);
+                else if (sf.field == 2 && sf.wire_type == 2) parse_params(sf.bytes, &set.param2);
+            }
+            out->sets.push_back(set);
+        }
+    }
+}
+} // namespace
+
+Error ZmkRpc::get_behaviors(std::vector<ZmkBehavior> *behaviors) {
+    behaviors->clear();
+    std::string req;
+    pb_write_bool(&req, 1, true);
+    std::string resp;
+    Error e = transact(4, req, 4, &resp);
+    if (!e.ok()) return e;
+    std::vector<uint32_t> ids;
+    size_t pos = 0;
+    PbField f;
+    while (pb_next_field(resp, &pos, &f)) {
+        if (f.field != 1 || f.wire_type != 2) continue;
+        size_t lp = 0;
+        PbField lf;
+        while (pb_next_field(f.bytes, &lp, &lf)) {
+            if (lf.field != 1) continue;
+            uint32_t id = 0;
+            size_t ip = 0;
+            if (lf.wire_type == 0) ids.push_back(lf.uint_value);
+            else if (lf.wire_type == 2) while (pb_read_varint(lf.bytes, &ip, &id)) ids.push_back(id);
+        }
+    }
+    for (size_t i = 0; i < ids.size(); ++i) {
+        std::string details;
+        pb_write_uint(&details, 1, ids[i]);
+        req.clear();
+        pb_write_message(&req, 2, details);
+        e = transact(4, req, 4, &resp);
+        if (!e.ok()) return e;
+        ZmkBehavior b;
+        b.id = ids[i];
+        pos = 0;
+        while (pb_next_field(resp, &pos, &f)) {
+            if (f.field == 2 && f.wire_type == 2) parse_behavior(f.bytes, &b);
+        }
+        behaviors->push_back(b);
+    }
+    if (ids.empty()) return make_error(ERR_PARSE, "ZMK behavior list missing");
+    return Error();
+}
+
 Error ZmkRpc::get_device_info(ZmkDeviceInfo *info) {
     std::string core_request;
     pb_write_bool(&core_request, 1, true);

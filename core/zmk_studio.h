@@ -62,6 +62,30 @@ struct ZmkKeymap {
     ZmkKeymap() : available_layers(0), max_layer_name_length(0) {}
 };
 
+// One parameter of a behavior, as the firmware describes it.
+struct ZmkParam {
+    enum Kind { NIL, CONSTANT, RANGE, HID_USAGE, LAYER };
+    Kind kind;
+    std::string name;
+    uint32_t constant;
+    int32_t min;
+    int32_t max;
+    ZmkParam() : kind(NIL), constant(0), min(0), max(0) {}
+};
+
+// Values allowed together. An empty list means that the parameter is not used.
+struct ZmkParamSet {
+    std::vector<ZmkParam> param1;
+    std::vector<ZmkParam> param2;
+};
+
+struct ZmkBehavior {
+    uint32_t id;
+    std::string name;
+    std::vector<ZmkParamSet> sets;
+    ZmkBehavior() : id(0) {}
+};
+
 class ZmkRpc {
 public:
     explicit ZmkRpc(ZmkTransport *transport);
@@ -70,6 +94,7 @@ public:
     Error get_keymap(ZmkKeymap *keymap);
     Error set_layer_binding(uint32_t layer_id, int key_position, const ZmkBinding &binding,
                             int *response_status);
+    Error get_behaviors(std::vector<ZmkBehavior> *behaviors);
     Error check_unsaved_changes(bool *unsaved);
     Error save_changes(bool *ok, int *error_code);
     Error discard_changes(bool *ok);

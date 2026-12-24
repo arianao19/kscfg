@@ -150,11 +150,21 @@ If a write fails or a conflict is reported:
 
 - macOS 10.6 x86_64: cross-built slice is included in the universal `.app` (verified on an
   actual SnowLeopard 10.6.8 VM); modern arm64 uses FLTK 1.4.5.
-- Advantage360 Pro (ZMK Studio): read-only queries in the GUI and CLI, over USB on every system
-  and over Bluetooth LE on macOS. For Bluetooth, pair the keyboard in System Settings first; then
-  `kscfg-cli zmk-ports` lists it and `kscfg-cli zmk-info --device ble:ID` reads it. macOS asks once
-  for the Bluetooth permission. If the keyboard is locked, press its Studio unlock key. Not tested
-  on that keyboard yet. No flashing is ever performed.
+- Advantage360 Pro (ZMK Studio): the keymap can be read and changed one key at a time, with the
+  "ZMK Studio" button in the GUI or with the CLI. Not tested on that keyboard yet. No flashing is
+  ever performed.
+  - Connect by USB, or by Bluetooth on macOS, Linux (BlueZ) and Windows 8 or later. For Bluetooth,
+    pair the keyboard in the system settings first. macOS asks once for the Bluetooth permission.
+  - The firmware must have ZMK Studio, and the keyboard answers only after you press its Studio
+    unlock key.
+  - `kscfg-cli zmk-ports` lists keyboards; the first column is the value for `--device`. Quote it
+    on Windows.
+  - `zmk-keymap --device D` shows every key, `zmk-behaviors --device D` what a key can do.
+  - `zmk-set --device D --layer Base --position 0 --action lshf+a` changes a key press, and
+    `--behavior "Layer-Tap" --param1 Fn --param2 spc` anything else. It shows the old and the new
+    key and asks; `--dry-run` only shows them. The change is saved in the keyboard and read back.
+    There is no backup file: to undo, set the old key that was shown.
+  - Adding, removing and renaming layers is not implemented.
 - Other SmartSet models: editing works in the GUI and CLI (see above) but has not been tested on
   that hardware; lighting editing for Edge RGB/TKO is not implemented.
 - Advantage 360: reading, writing and restoring were tested on one real keyboard (firmware 1.0.80,

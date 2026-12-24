@@ -14,7 +14,7 @@ struct BleDevice {
     std::string name;
 };
 
-#if defined(KSCFG_HAVE_BLE)
+#if defined(KSCFG_HAVE_BLE) || defined(_WIN32)
 
 // Keyboards that are connected to this computer over Bluetooth and offer the ZMK Studio service.
 // The service needs an encrypted link, so the keyboard has to be paired in the system settings.
@@ -40,7 +40,7 @@ private:
     std::string id_;
 };
 
-#else // no native backend for this system yet
+#else // no backend for this system (BSD, or Linux built without libdbus)
 
 inline Error ble_unsupported() {
     return make_error(ERR_UNSUPPORTED, "Bluetooth is not available in this build; connect the keyboard by USB");

@@ -11,6 +11,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq libdbus-1-dev
       - run: make check cli tui
       - run: make check-cli
       - run: make fuzz
@@ -26,3 +28,12 @@ jobs:
           g++ -std=c++03 -O1 -Wall -Wextra -fno-exceptions -fno-rtti -I. -Icore app/cli_main.cpp \
             core/*.cpp platform/win32/*.cpp -static -lsetupapi -ladvapi32 -o build/kscfg-cli.exe
       - run: sh tests/cli_smoke.sh
+      - run: build/kscfg-cli.exe zmk-ports
+      - run: sh tests/win32/ble_smoke.sh
+      # Our declarations of the Windows GATT functions against the real SDK, 64 and 32 bit.
+      - shell: cmd
+        run: |
+          for /f "usebackq delims=" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath`) do set VS=%%i
+          for %%a in (x64 x64_x86) do (
+            cmd /c ""%VS%\VC\Auxiliary\Build\vcvarsall.bat" %%a && cl /nologo /std:c++17 /EHsc /I. /Fobuild\ /Febuild\gatt_layout.exe tests\win32\gatt_layout.cpp BluetoothApis.lib" || exit /b 1
+          )

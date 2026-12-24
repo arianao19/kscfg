@@ -16,8 +16,10 @@ Pre-release.
 - Advantage2, Freestyle Pro, Freestyle Edge, Freestyle Edge RGB, TKO and Savant Elite2: file
   formats, key positions, action tokens and limits follow the official SmartSet apps. None of
   them has been tested on hardware.
-- Advantage 360 Professional (ZMK Studio): read-only queries over USB, and over Bluetooth LE on
-  macOS. Not tested on that keyboard. Bluetooth on Linux and Windows is not implemented yet.
+- Advantage 360 Professional (ZMK Studio): shows the keymap and changes keys, over USB and
+  Bluetooth LE. Not tested on that keyboard. On Linux it was tested against real ZMK firmware
+  running in a simulator ([`tests/zmk_emulation`](tests/zmk_emulation/run.sh)); Bluetooth on
+  Windows only against a stand-in for the system library, on macOS only against a mouse.
 
 Which builds were run on which systems: [`docs/testing/os-matrix.md`](docs/testing/os-matrix.md)
 and [`docs/build/toolchains.md`](docs/build/toolchains.md). Design decisions:

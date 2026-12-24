@@ -8,6 +8,7 @@
 #include <FL/Fl_Box.H>
 #include <FL/Fl_Button.H>
 #include <FL/Fl_Choice.H>
+#include <FL/Fl_Hold_Browser.H>
 #include <FL/Fl_Image.H>
 #include <FL/Fl_Input.H>
 #include <FL/Fl_JPEG_Image.H>
@@ -34,6 +35,7 @@
 #include "platform/platform.h"
 #include "presets.h"
 #include "workspace.h"
+#include "zmk_edit.h"
 #include "zmk_studio.h"
 
 using namespace kinesis;
@@ -761,23 +763,164 @@ void cb_about(Fl_Widget *, void *data) {
 }
 
 
-void cb_zmk_info(Fl_Widget *, void *data) {
+// Shows one ZMK Studio keyboard and changes one key at a time. The link stays open while it is shown.
+struct ZmkEditor {
+    ZmkRpc *rpc;
+    ZmkKeymap keymap;
+    std::vector<ZmkBehavior> behaviors;
+    Fl_Window *win;
+    Fl_Choice *layer;
+    Fl_Hold_Browser *keys;
+    Fl_Choice *behavior;
+    Fl_Input *param1;
+    Fl_Input *param2;
+    Fl_Box *help;
+    std::string help_text;
+
+    explicit ZmkEditor(ZmkRpc *r) : rpc(r), win(0) {}
+    ~ZmkEditor() { delete win; }
+
+    static void alert(const Error &e) {
+        fl_alert("%s%s%s", e.message.c_str(), e.detail.empty() ? "" : "\n\n", e.detail.c_str());
+    }
+
+    Error load() {
+        Error e = rpc->get_keymap(&keymap);
+        if (e.ok()) e = rpc->get_behaviors(&behaviors);
+        if (e.ok() && keymap.layers.empty()) e = make_error(ERR_PARSE, "keyboard reports no layers");
+        return e;
+    }
+
+    // Menu text goes in with replace(), because add() gives '/' a meaning.
+    static void add_item(Fl_Choice *choice, const std::string &text) {
+        choice->replace(choice->add("-"), text.c_str());
+    }
+
+    void show(const std::string &title) {
+        win = new Fl_Window(640, 520, "ZMK Studio");
+        win->copy_label(title.c_str());
+        layer = new Fl_Choice(70, 12, 200, 26, "Layer:");
+        for (size_t i = 0; i < keymap.layers.size(); ++i) {
+            const std::string name = printable(keymap.layers[i].name);
+            add_item(layer, name.empty() ? format_uint(static_cast<int>(keymap.layers[i].id)) : name);
+        }
+        layer->value(0);
+        layer->callback(layer_cb, this);
+        keys = new Fl_Hold_Browser(12, 46, 300, 462);
+        keys->format_char(0);
+        keys->callback(key_cb, this);
+        behavior = new Fl_Choice(410, 46, 218, 26, "Function:");
+        for (size_t i = 0; i < behaviors.size(); ++i) add_item(behavior, printable(behaviors[i].name));
+        behavior->callback(behavior_cb, this);
+        param1 = new Fl_Input(410, 80, 218, 26, "param1:");
+        param2 = new Fl_Input(410, 114, 218, 26, "param2:");
+        help = new Fl_Box(324, 148, 304, 270);
+        help->align(FL_ALIGN_TOP_LEFT | FL_ALIGN_INSIDE | FL_ALIGN_WRAP);
+        Fl_Button *save = new Fl_Button(410, 430, 218, 30, "Change key...");
+        save->callback(save_cb, this);
+        Fl_Button *close = new Fl_Button(410, 470, 218, 30, "Close");
+        close->callback(close_cb, this);
+        win->end();
+        win->set_modal();
+        fill_keys();
+        win->show();
+        while (win->shown()) Fl::wait();
+    }
+
+    const ZmkLayer &current() const { return keymap.layers[static_cast<size_t>(layer->value())]; }
+
+    void fill_keys() {
+        const int line = keys->value();
+        const int top = keys->topline();
+        keys->clear();
+        const std::vector<ZmkBinding> &b = current().bindings;
+        for (size_t i = 0; i < b.size(); ++i) {
+            keys->add((format_uint(static_cast<int>(i)) + "   " + zmk_describe_binding(b[i], behaviors, keymap)).c_str());
+        }
+        if (keys->size() > 0) keys->value(line >= 1 && line <= keys->size() ? line : 1);
+        keys->topline(top > 0 ? top : 1);
+        pick_behavior();
+    }
+
+    void pick_behavior() {
+        const int line = keys->value();
+        if (line < 1) return;
+        const int32_t id = current().bindings[static_cast<size_t>(line - 1)].behavior_id;
+        for (size_t i = 0; i < behaviors.size(); ++i) {
+            if (behaviors[i].id == static_cast<uint32_t>(id)) behavior->value(static_cast<int>(i));
+        }
+        param1->value("");
+        param2->value("");
+        show_help();
+    }
+
+    void show_help() {
+        help_text.clear();
+        if (behavior->value() >= 0) {
+            const std::vector<std::string> lines =
+                zmk_describe_parameters(behaviors[static_cast<size_t>(behavior->value())]);
+            for (size_t i = 0; i < lines.size(); ++i) help_text += lines[i] + "\n\n";
+            if (lines.empty()) help_text = "This function takes no values.";
+            else help_text += "KEY is a token such as a, lshf+a, spc or vol+, or a ZMK code like 0x70004.";
+        }
+        help->label(help_text.c_str());
+        win->redraw();
+    }
+
+    void save() {
+        const int line = keys->value();
+        if (line < 1 || behavior->value() < 0) return;
+        const ZmkLayer &at = current();
+        const ZmkBinding old = at.bindings[static_cast<size_t>(line - 1)];
+        ZmkBinding wanted;
+        const std::string id = format_uint(static_cast<int>(behaviors[static_cast<size_t>(behavior->value())].id));
+        Error e = zmk_make_binding(behaviors, keymap, id, ascii_trim(param1->value()), ascii_trim(param2->value()),
+                                   &wanted);
+        bool unsaved = false;
+        if (e.ok()) e = rpc->check_unsaved_changes(&unsaved);
+        if (!e.ok()) { alert(e); return; }
+        if (zmk_same_binding(old, wanted)) { fl_message("%s", "The key already does this."); return; }
+        const std::string plan = "Key " + format_uint(line - 1) + " on layer " + layer->text() + "\n\n- " +
+                                 zmk_describe_binding(old, behaviors, keymap) + "\n+ " +
+                                 zmk_describe_binding(wanted, behaviors, keymap) +
+                                 (unsaved ? std::string("\n\nNote: ") + kZmkUnsavedNote : std::string());
+        if (fl_choice("%s", "Cancel", "Save in keyboard", 0, plan.c_str()) != 1) return;
+        e = zmk_write_binding(rpc, at.id, line - 1, old, wanted);
+        if (!e.ok()) alert(e);
+        e = rpc->get_keymap(&keymap);
+        if (e.ok() && static_cast<size_t>(layer->value()) < keymap.layers.size()) {
+            fill_keys();
+            return;
+        }
+        // Without a fresh keymap the list would show guesses.
+        if (!e.ok()) alert(e);
+        win->hide();
+    }
+
+    static void layer_cb(Fl_Widget *, void *data) { static_cast<ZmkEditor *>(data)->fill_keys(); }
+    static void key_cb(Fl_Widget *, void *data) { static_cast<ZmkEditor *>(data)->pick_behavior(); }
+    static void behavior_cb(Fl_Widget *, void *data) { static_cast<ZmkEditor *>(data)->show_help(); }
+    static void save_cb(Fl_Widget *, void *data) { static_cast<ZmkEditor *>(data)->save(); }
+    static void close_cb(Fl_Widget *, void *data) { static_cast<ZmkEditor *>(data)->win->hide(); }
+};
+
+void cb_zmk(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     std::vector<std::string> ports = platform_list_serial_ports();
     std::string default_path = ports.empty() ? std::string() : ports[0];
     std::vector<BleDevice> keyboards;
     const Error ble_error = platform_list_ble_devices(&keyboards);
     if (!keyboards.empty()) default_path = "ble:" + keyboards[0].id;
-    const char *labels[] = {"USB serial path or ble:ID of the keyboard (read-only query)"};
+    const char *labels[] = {"USB port or ble:ID:"};
     std::vector<std::string> init;
     init.push_back(default_path);
-    FormDialog dlg("ZMK Studio (Advantage 360 Professional) read-only info", 1, labels, init);
+    FormDialog dlg("ZMK Studio (Advantage 360 Professional)", 1, labels, init);
     std::vector<std::string> vals;
     if (!dlg.show(&vals)) return;
     const std::string path = ascii_trim(vals[0]);
     if (path.empty()) {
         std::string msg = "Enter a USB CDC serial device path (e.g. /dev/cu.usbmodem... or COM3).\n\nBluetooth: ";
-        msg += ble_error.ok() ? "no paired keyboard with ZMK Studio found; pair it in the system settings."
+        msg += ble_error.ok() ? "no connected keyboard with ZMK Studio found; pair it in the system settings."
                               : ble_error.message;
         fl_alert("%s", msg.c_str());
         return;
@@ -786,7 +929,7 @@ void cb_zmk_info(Fl_Widget *, void *data) {
     PlatformSerialTransport serial;
     BleTransport ble;
     Error e = use_ble ? ble.open(path.substr(4)) : serial.open(path);
-    if (!e.ok()) { show_error(g, e); return; }
+    if (!e.ok()) { ZmkEditor::alert(e); return; }
     ZmkRpc rpc(use_ble ? static_cast<ZmkTransport *>(&ble) : &serial);
     ZmkDeviceInfo info;
     e = rpc.get_device_info(&info);
@@ -800,20 +943,12 @@ void cb_zmk_info(Fl_Widget *, void *data) {
         fl_alert("%s", msg.c_str());
         return;
     }
-    ZmkKeymap keymap;
-    e = rpc.get_keymap(&keymap);
-    if (!e.ok()) { show_error(g, e); return; }
-    std::ostringstream oss;
-    oss << "ZMK device: " << info.name << "\nserial: " << info.serial
-        << "\nlayers: " << keymap.layers.size() << " available: " << keymap.available_layers
-        << "\n";
-    for (size_t i = 0; i < keymap.layers.size(); ++i) {
-        oss << "  layer " << keymap.layers[i].id << " " << keymap.layers[i].name
-            << " (" << keymap.layers[i].bindings.size() << " bindings)\n";
-    }
-    oss << "Read-only query; no changes written, no firmware flashing.";
-    set_status(g, "ZMK Studio read-only info loaded");
-    fl_message("%s", oss.str().c_str());
+    ZmkEditor editor(&rpc);
+    e = editor.load();
+    if (!e.ok()) { ZmkEditor::alert(e); return; }
+    set_status(g, "ZMK Studio keyboard open");
+    editor.show("ZMK Studio: " + printable(info.name));
+    set_status(g, "ZMK Studio keyboard closed");
 }
 
 void cb_profile(Fl_Widget *, void *data) {
@@ -1530,8 +1665,8 @@ int main(int argc, char **argv) {
     scan_btn->callback(cb_scan, &g);
     Fl_Button *about_btn = new Fl_Button(812, 10, 90, 26, "About");
     about_btn->callback(cb_about, &g);
-    Fl_Button *zmk_btn = new Fl_Button(910, 10, 110, 26, "ZMK USB");
-    zmk_btn->callback(cb_zmk_info, &g);
+    Fl_Button *zmk_btn = new Fl_Button(910, 10, 110, 26, "ZMK Studio");
+    zmk_btn->callback(cb_zmk, &g);
 
     g.model_choice = new Fl_Choice(80, 44, 170, 26, "Model:");
     g.model_choice->add("Auto");

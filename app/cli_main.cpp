@@ -16,6 +16,7 @@
 #include "platform/platform.h"
 #include "presets.h"
 #include "workspace.h"
+#include "zmk_edit.h"
 #include "zmk_studio.h"
 
 using namespace kinesis;
@@ -55,7 +56,7 @@ bool in_list(const char *const *list, const std::string &name) {
 bool is_edit_command(const std::string &cmd) {
     static const char *kEdits[] = {"set-remap", "set-taphold", "set-macro", "disable",
                                    "disable-macro", "reset", "set-pedal", "set-led", "set-setting",
-                                   "preset", "restore", "import", 0};
+                                   "preset", "restore", "import", "zmk-set", 0};
     return in_list(kEdits, cmd);
 }
 
@@ -64,7 +65,8 @@ bool parse_args(const std::vector<std::string> &argv, Args *out, std::string *er
     static const char *kOptions[] = {"source", "app-data", "model", "profile", "layer", "position",
                                      "action", "tap", "ms", "hold", "trigger", "cotrigger",
                                      "tokens", "pedal", "indicator", "func", "rgb", "key", "value",
-                                     "id", "backup", "dest", "from", "device", 0};
+                                     "id", "backup", "dest", "from", "device", "behavior",
+                                     "param1", "param2", 0};
     for (size_t i = 0; i < argv.size(); ++i) {
         const std::string &a = argv[i];
         if (a.empty()) {
@@ -138,6 +140,11 @@ void print_usage() {
         "  kscfg-cli unlock [--app-data DIR] [--yes]   (show/clear an interrupted write lock)\n"
         "  kscfg-cli zmk-ports\n"
         "  kscfg-cli zmk-info --device PATH|ble:ID   (ZMK Studio over USB or Bluetooth, read-only)\n"
+        "  kscfg-cli zmk-keymap --device D [--layer NAME|ID]\n"
+        "  kscfg-cli zmk-behaviors --device D   (what a ZMK key can do, with its parameters)\n"
+        "  kscfg-cli zmk-set --device D --layer NAME|ID --position N --action KEY [--yes|--dry-run]\n"
+        "  kscfg-cli zmk-set --device D --layer NAME|ID --position N --behavior NAME|ID [--param1 V] [--param2 V]\n"
+        "            [--yes|--dry-run]   (KEY: a, lshf+a, vol+ or a ZMK code like 0x70004)\n"
         "  kscfg-cli set-led --source DIR --profile N --indicator 1..6 --func F [--rgb R,G,B] [--yes|--dry-run]\n"
         "  kscfg-cli set-setting ...   (refused: settings.txt is read-only, as in the official app)\n"
         "\n"
@@ -496,6 +503,24 @@ int cmd_edit(const Args &args) {
     return finish_workspace_change(args, ws, profile);
 }
 
+// Asks unless --yes or --dry-run is given. Returns -1 to go ahead, else the exit code.
+int confirm_change(const Args &args) {
+    if (args.has_flag("dry-run")) return 0;
+    if (args.has_flag("yes")) return -1;
+    if (!platform_stdin_is_tty()) {
+        std::fprintf(stderr, "error: confirmation required; re-run with --yes\n");
+        return 2;
+    }
+    std::printf("Apply these changes? [y/N] ");
+    std::fflush(stdout);
+    char line[32];
+    if (!std::fgets(line, sizeof(line), stdin) || (line[0] != 'y' && line[0] != 'Y')) {
+        std::printf("cancelled; nothing written\n");
+        return 1;
+    }
+    return -1;
+}
+
 // Shows issues and the full diff, then asks. Returns -1 to go ahead, else the exit code.
 int review_change(const Args &args, const ValidationReport &report,
                   const std::vector<FileChange> &changes, int changed, const std::string &note) {
@@ -521,20 +546,7 @@ int review_change(const Args &args, const ValidationReport &report,
         print_diff_preview(changes[i].rel_path, changes[i].base_bytes, changes[i].new_bytes);
     }
     if (!note.empty()) std::printf("%s\n", note.c_str());
-    if (args.has_flag("dry-run")) return 0;
-    if (args.has_flag("yes")) return -1;
-    if (!platform_stdin_is_tty()) {
-        std::fprintf(stderr, "error: confirmation required; re-run with --yes\n");
-        return 2;
-    }
-    std::printf("Apply these changes? [y/N] ");
-    std::fflush(stdout);
-    char line[32];
-    if (!std::fgets(line, sizeof(line), stdin) || (line[0] != 'y' && line[0] != 'Y')) {
-        std::printf("cancelled; nothing written\n");
-        return 1;
-    }
-    return -1;
+    return confirm_change(args);
 }
 
 int report_written(const Error &e, const TransactionResult &res, const std::string &reload) {
@@ -813,27 +825,48 @@ int cmd_zmk_ports() {
     std::vector<BleDevice> ble;
     const Error e = platform_list_ble_devices(&ble);
     if (!e.ok()) std::printf("Bluetooth: %s\n", e.message.c_str());
-    else if (ble.empty()) std::printf("no paired Bluetooth keyboard with ZMK Studio found\n");
+    else if (ble.empty()) std::printf("no connected Bluetooth keyboard with ZMK Studio found\n");
     for (size_t i = 0; i < ble.size(); ++i) {
         std::printf("ble:%s\t%s\n", ble[i].id.c_str(), printable(ble[i].name).c_str());
     }
     return 0;
 }
 
-int cmd_zmk_info(const Args &args) {
-    if (!args.has_opt("device")) {
-        std::fprintf(stderr, "error: --device PATH or ble:ID is required (see zmk-ports; read-only query)\n");
-        return 2;
+// One open connection to a ZMK Studio keyboard, over USB or Bluetooth.
+class ZmkLink {
+public:
+    ZmkLink() : rpc_(0) {}
+    ~ZmkLink() { delete rpc_; }
+    // Returns the exit code, 0 when open.
+    int open(const Args &args) {
+        if (!args.has_opt("device")) {
+            std::fprintf(stderr, "error: --device PATH or ble:ID is required (see zmk-ports)\n");
+            return 2;
+        }
+        const std::string device = args.opt("device");
+        const bool use_ble = device.compare(0, 4, "ble:") == 0;
+        const Error e = use_ble ? ble_.open(device.substr(4)) : serial_.open(device);
+        if (!e.ok()) { print_error(e); return 1; }
+        rpc_ = new ZmkRpc(use_ble ? static_cast<ZmkTransport *>(&ble_) : &serial_);
+        return 0;
     }
-    const std::string device = args.opt("device");
-    const bool use_ble = device.compare(0, 4, "ble:") == 0;
-    PlatformSerialTransport serial;
-    BleTransport ble;
-    Error e = use_ble ? ble.open(device.substr(4)) : serial.open(device);
-    if (!e.ok()) { print_error(e); return 1; }
-    ZmkRpc rpc(use_ble ? static_cast<ZmkTransport *>(&ble) : &serial);
+    ZmkRpc &rpc() { return *rpc_; }
+
+private:
+    ZmkLink(const ZmkLink &);
+    ZmkLink &operator=(const ZmkLink &);
+    PlatformSerialTransport serial_;
+    BleTransport ble_;
+    ZmkRpc *rpc_;
+};
+
+int cmd_zmk_info(const Args &args) {
+    ZmkLink link;
+    const int failed = link.open(args);
+    if (failed) return failed;
+    ZmkRpc &rpc = link.rpc();
     ZmkDeviceInfo info;
-    e = rpc.get_device_info(&info);
+    Error e = rpc.get_device_info(&info);
     if (!e.ok()) { print_error(e); return 1; }
     std::printf("zmk_name: %s\n", info.name.c_str());
     std::printf("zmk_serial: %s\n", info.serial.c_str());
@@ -848,6 +881,93 @@ int cmd_zmk_info(const Args &args) {
                     keymap.layers[i].name.c_str(),
                     static_cast<int>(keymap.layers[i].bindings.size()));
     }
+    return 0;
+}
+
+int cmd_zmk_behaviors(const Args &args) {
+    ZmkLink link;
+    const int failed = link.open(args);
+    if (failed) return failed;
+    std::vector<ZmkBehavior> behaviors;
+    const Error e = link.rpc().get_behaviors(&behaviors);
+    if (!e.ok()) { print_error(e); return 1; }
+    for (size_t i = 0; i < behaviors.size(); ++i) {
+        std::printf("%u\t%s\n", behaviors[i].id, printable(behaviors[i].name).c_str());
+        const std::vector<std::string> params = zmk_describe_parameters(behaviors[i]);
+        for (size_t p = 0; p < params.size(); ++p) std::printf("\t  %s\n", params[p].c_str());
+    }
+    return 0;
+}
+
+int cmd_zmk_keymap(const Args &args) {
+    ZmkLink link;
+    const int failed = link.open(args);
+    if (failed) return failed;
+    ZmkKeymap keymap;
+    std::vector<ZmkBehavior> behaviors;
+    Error e = link.rpc().get_keymap(&keymap);
+    if (e.ok()) e = link.rpc().get_behaviors(&behaviors);
+    size_t only = keymap.layers.size();
+    if (e.ok() && args.has_opt("layer")) e = zmk_find_layer(keymap, args.opt("layer"), &only);
+    if (!e.ok()) { print_error(e); return 1; }
+    for (size_t l = 0; l < keymap.layers.size(); ++l) {
+        if (only < keymap.layers.size() && l != only) continue;
+        const ZmkLayer &layer = keymap.layers[l];
+        std::printf("layer %u %s\n", layer.id, printable(layer.name).c_str());
+        for (size_t i = 0; i < layer.bindings.size(); ++i) {
+            std::printf("  %d\t%s\n", static_cast<int>(i),
+                        zmk_describe_binding(layer.bindings[i], behaviors, keymap).c_str());
+        }
+    }
+    return 0;
+}
+
+int cmd_zmk_set(const Args &args) {
+    int position = 0;
+    if (!args.has_opt("layer") || !parse_uint(args.opt("position"), &position) ||
+        args.has_opt("action") == args.has_opt("behavior") ||
+        (args.has_opt("action") && (args.has_opt("param1") || args.has_opt("param2")))) {
+        std::fprintf(stderr, "error: zmk-set needs --layer, --position N and either --action KEY or --behavior NAME "
+                             "[--param1 V] [--param2 V]\n");
+        return 2;
+    }
+    ZmkLink link;
+    const int failed = link.open(args);
+    if (failed) return failed;
+    ZmkKeymap keymap;
+    std::vector<ZmkBehavior> behaviors;
+    size_t l = 0;
+    ZmkBinding binding;
+    Error e = link.rpc().get_keymap(&keymap);
+    if (e.ok()) e = link.rpc().get_behaviors(&behaviors);
+    if (e.ok()) e = zmk_find_layer(keymap, args.opt("layer"), &l);
+    if (e.ok() && static_cast<size_t>(position) >= keymap.layers[l].bindings.size()) {
+        e = make_error(ERR_VALIDATION, "layer has no such key position", 0, args.opt("position"));
+    }
+    if (e.ok()) {
+        e = args.has_opt("action")
+                ? zmk_make_binding(behaviors, keymap, "Key Press", args.opt("action"), "", &binding)
+                : zmk_make_binding(behaviors, keymap, args.opt("behavior"), args.opt("param1"), args.opt("param2"),
+                                   &binding);
+    }
+    if (!e.ok()) { print_error(e); return 1; }
+    const ZmkBinding old = keymap.layers[l].bindings[static_cast<size_t>(position)];
+    std::printf("layer %u %s, key %d\n- %s\n+ %s\n", keymap.layers[l].id, printable(keymap.layers[l].name).c_str(),
+                position, zmk_describe_binding(old, behaviors, keymap).c_str(),
+                zmk_describe_binding(binding, behaviors, keymap).c_str());
+    if (zmk_same_binding(old, binding)) {
+        std::printf("no changes\n");
+        return 0;
+    }
+    bool unsaved = false;
+    e = link.rpc().check_unsaved_changes(&unsaved);
+    if (!e.ok()) { print_error(e); return 1; }
+    if (unsaved) std::printf("note: %s\n", kZmkUnsavedNote);
+    const int rc = confirm_change(args);
+    if (rc >= 0) return rc;
+    e = zmk_write_binding(&link.rpc(), keymap.layers[l].id, position, old, binding);
+    if (!e.ok()) { print_error(e); return 1; }
+    std::printf("saved in the keyboard and read back\n");
     return 0;
 }
 
@@ -901,6 +1021,9 @@ int main(int argc, char **argv) {
     if (cmd == "unlock") return cmd_unlock(args);
     if (cmd == "zmk-ports") return cmd_zmk_ports();
     if (cmd == "zmk-info") return cmd_zmk_info(args);
+    if (cmd == "zmk-keymap") return cmd_zmk_keymap(args);
+    if (cmd == "zmk-behaviors") return cmd_zmk_behaviors(args);
+    if (cmd == "zmk-set") return cmd_zmk_set(args);
     if (cmd == "set-remap" || cmd == "set-taphold" || cmd == "set-macro" ||
         cmd == "disable" || cmd == "disable-macro" || cmd == "set-led") {
         return cmd_edit(args);

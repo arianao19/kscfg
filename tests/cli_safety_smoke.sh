@@ -44,4 +44,10 @@ name="$("$cli" backups $se2)"
 [ "$(sum)" = "$before" ] || { echo "restore did not bring the pedal back" >&2; exit 1; }
 "$cli" disable $se2 --pedal mpedal --yes >/dev/null
 grep -q '^\[mpedal\]>' "$tmp/se2/active/pedals.txt"
+# ZMK edits: refused before any device is opened.
+expect2() { rc=0; "$cli" "$@" >/dev/null 2>&1 || rc=$?; [ "$rc" = 2 ] || { echo "accepted: $*" >&2; exit 1; }; }
+expect2 zmk-set --read-only --device "$tmp/none" --layer 0 --position 0 --action a --yes
+expect2 zmk-set --device "$tmp/none" --layer 0 --position 0 --action a --behavior 1 --yes
+expect2 zmk-set --device "$tmp/none" --layer 0 --position x --action a --yes
+expect2 zmk-keymap --dry-run --device "$tmp/none"
 echo "CLI safety smoke OK"

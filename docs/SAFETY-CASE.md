@@ -54,6 +54,8 @@ then restored byte for byte; a layout and lighting write on profile 2 read back 
 - Real firmware behavior (macro playback, tap-and-hold timing, empty-file regeneration, LED
   electrical behavior) and USB/FAT timing/cache/eject quirks cannot be fully emulated.
 - Other Kinesis models and Advantage360 Pro (ZMK Studio) have not been hardware-tested.
+- A ZMK key change has no backup file. It is confirmed by the user, checked against the key that was
+  shown, read back and only then saved; a failure puts the old key back or says that it could not.
 - 10.6.8 is verified in a VM with a build made on a modern Mac, not on real hardware of that age.
 
 ## First use on a real keyboard

@@ -17,16 +17,16 @@ cd "$root"
 CXX="${MINGW_CXX:-i686-w64-mingw32-g++-posix}"
 OUT="$root/build/win32-xp"
 mkdir -p "$OUT"
-CORE="core/line_document.cpp core/adv360_catalog.cpp core/adv360_layout.cpp core/adv360_led.cpp core/adv360_settings.cpp core/adv360_validate.cpp core/descriptor.cpp core/device_registry.cpp core/legacy_format.cpp core/family_catalog.cpp core/legacy_workspace.cpp core/presets.cpp core/protobuf_wire.cpp core/zmk_studio.cpp core/workspace.cpp core/diff.cpp core/session.cpp core/transaction.cpp platform/win32/win32_fs.cpp platform/win32/win32_env.cpp platform/win32/win32_serial.cpp"
+CORE="core/line_document.cpp core/adv360_catalog.cpp core/adv360_layout.cpp core/adv360_led.cpp core/adv360_settings.cpp core/adv360_validate.cpp core/descriptor.cpp core/device_registry.cpp core/legacy_format.cpp core/family_catalog.cpp core/legacy_workspace.cpp core/presets.cpp core/protobuf_wire.cpp core/zmk_studio.cpp core/zmk_edit.cpp core/workspace.cpp core/diff.cpp core/session.cpp core/transaction.cpp platform/win32/win32_fs.cpp platform/win32/win32_env.cpp platform/win32/win32_serial.cpp platform/win32/win32_ble.cpp"
 FLAGS="-std=c++98 -O2 -Wall -Wextra -Werror -Wshadow -Wconversion -fno-exceptions -fno-rtti -D_WIN32_WINNT=0x0501 -DWINVER=0x0501 -I. -Icore"
 # CLI and TUI use only the static C/C++ runtime.
-$CXX $FLAGS $CORE app/cli_main.cpp -o "$OUT/kscfg-cli.exe" -static -static-libgcc -static-libstdc++
-$CXX $FLAGS $CORE app/tui_model.cpp app/tui_main_win.cpp -o "$OUT/kscfg-tui.exe" -static -static-libgcc -static-libstdc++
+$CXX $FLAGS $CORE app/cli_main.cpp -o "$OUT/kscfg-cli.exe" -static -static-libgcc -static-libstdc++ -lsetupapi
+$CXX $FLAGS $CORE app/tui_model.cpp app/tui_main_win.cpp -o "$OUT/kscfg-tui.exe" -static -static-libgcc -static-libstdc++ -lsetupapi
 # GUI links the static FLTK 1.3.11 Win32 library.
 $CXX $FLAGS -isystem "$FLTK_SRC" -isystem "$FLTK_BUILD" $CORE app/gui_main.cpp \
   -o "$OUT/kscfg-gui.exe" "$FLTK_BUILD/lib/libfltk_images.a" "$FLTK_BUILD/lib/libfltk_png.a" \
   "$FLTK_BUILD/lib/libfltk_jpeg.a" "$FLTK_BUILD/lib/libfltk_z.a" "$FLTK_BUILD/lib/libfltk.a" \
-  -lole32 -luuid -lcomctl32 -lws2_32 -lgdi32 -lwinspool -mwindows \
+  -lole32 -luuid -lcomctl32 -lws2_32 -lgdi32 -lwinspool -lsetupapi -mwindows \
   -static -static-libgcc -static-libstdc++
 # Keyboard artwork next to the exe (kscfg-gui looks in <exe dir>/data/ui).
 for f in data/ui/*/*.png data/ui/*/*.jpg; do

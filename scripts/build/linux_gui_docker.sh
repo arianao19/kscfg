@@ -17,7 +17,7 @@ inside() {
   exec 3>&1 1>&2
   export DEBIAN_FRONTEND=noninteractive
   apt-get update -qq
-  apt-get install -y -qq --no-install-recommends build-essential cmake ninja-build curl ca-certificates \
+  apt-get install -y -qq --no-install-recommends build-essential cmake ninja-build curl ca-certificates pkg-config libdbus-1-dev \
     pkg-config libx11-dev libxext-dev libxft-dev libxinerama-dev libxcursor-dev libxrender-dev \
     libxfixes-dev libfontconfig-dev xvfb x11-apps imagemagick fonts-dejavu-core procps >/dev/null
   cd /deps
@@ -36,13 +36,13 @@ inside() {
   # CLI + core objects use the Makefile flags verbatim (c++03, -Werror).
   make -j"$(nproc)" cli
   # GUI link mirrors the Makefile gui target, with X11 libs instead of macOS frameworks.
-  core_obj="$(ls build/core/*.o build/platform/posix/*.o)"
+  core_obj="$(ls build/core/*.o build/platform/*/*.o)"
   # shellcheck disable=SC2086
-  g++ -std=c++11 -O2 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion \
+  g++ -DKSCFG_HAVE_BLE -std=c++11 -O2 -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion \
     -isystem "$src" -isystem "$bld" -I. -Icore app/gui_main.cpp $core_obj -o build/kscfg-gui \
     $(for l in images png jpeg z; do [ -f "$bld/lib/libfltk_$l.a" ] && echo "$bld/lib/libfltk_$l.a"; done) \
     "$bld/lib/libfltk.a" -lXinerama -lXcursor -lXfixes -lXft -lfontconfig -lXrender -lXext -lX11 \
-    -ldl -lpthread -lm
+    $(pkg-config --libs dbus-1) -ldl -lpthread -lm
 
   mkdir -p /out
   {

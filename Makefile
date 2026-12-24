@@ -23,6 +23,7 @@ CORE_SRC := \
 	core/presets.cpp \
 	core/protobuf_wire.cpp \
 	core/zmk_studio.cpp \
+	core/zmk_edit.cpp \
 	core/workspace.cpp \
 	core/diff.cpp \
 	core/session.cpp \
@@ -31,11 +32,16 @@ PLATFORM_SRC := \
 	platform/posix/posix_fs.cpp \
 	platform/posix/posix_env.cpp \
 	platform/posix/posix_serial.cpp
-# Native Bluetooth (ZMK Studio) exists for macOS only so far; other systems report it as unavailable.
+# Bluetooth (ZMK Studio): CoreBluetooth on macOS, BlueZ on Linux when the libdbus-1 headers are there.
+# Other systems report it as unavailable.
 ifeq ($(shell uname -s),Darwin)
 CPPFLAGS += -DKSCFG_HAVE_BLE
 BLE_OBJ := $(BUILD_DIR)/platform/macos/macos_ble.o
 BLE_LIBS := -framework Foundation -framework CoreBluetooth
+else ifeq ($(shell uname -s && pkg-config --exists dbus-1 2>/dev/null && echo dbus),Linux dbus)
+CPPFLAGS += -DKSCFG_HAVE_BLE
+BLE_OBJ := $(BUILD_DIR)/platform/linux/linux_ble.o
+BLE_LIBS := $(shell pkg-config --libs dbus-1)
 endif
 TEST_SRC := $(wildcard tests/*.cpp)
 TEST_OBJ := $(patsubst tests/%.cpp,$(BUILD_DIR)/tests/%.o,$(TEST_SRC))
@@ -99,7 +105,11 @@ $(BUILD_DIR)/platform/posix/%.o: platform/posix/%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BLE_OBJ): platform/macos/macos_ble.mm platform/ble.h
+$(BUILD_DIR)/platform/linux/linux_ble.o: platform/linux/linux_ble.cpp platform/ble.h
+	@mkdir -p $(dir $@)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(patsubst -I%,-isystem %,$(shell pkg-config --cflags dbus-1)) -c $< -o $@
+
+$(BUILD_DIR)/platform/macos/macos_ble.o: platform/macos/macos_ble.mm platform/ble.h
 	@mkdir -p $(dir $@)
 	$(CXX) $(CPPFLAGS) -std=c++11 -O2 -Wall -Wextra -Werror -fobjc-arc -Icore -c $< -o $@
 

@@ -63,14 +63,14 @@ inside_build() {
   [ -n "$CORE" ] && [ -n "$FLAGS" ] || { echo "could not read CORE/FLAGS from win32_xp.sh"; exit 1; }
   out=build/win64; mkdir -p "$out"; cxx=x86_64-w64-mingw32-g++; fb=/deps/fltk-x86_64-w64-mingw32
   # shellcheck disable=SC2086
-  $cxx $FLAGS $CORE app/cli_main.cpp -o "$out/kscfg-cli.exe" -static -static-libgcc -static-libstdc++
+  $cxx $FLAGS $CORE app/cli_main.cpp -o "$out/kscfg-cli.exe" -static -static-libgcc -static-libstdc++ -lsetupapi
   # shellcheck disable=SC2086
-  $cxx $FLAGS $CORE app/tui_model.cpp app/tui_main_win.cpp -o "$out/kscfg-tui.exe" -static -static-libgcc -static-libstdc++
+  $cxx $FLAGS $CORE app/tui_model.cpp app/tui_main_win.cpp -o "$out/kscfg-tui.exe" -static -static-libgcc -static-libstdc++ -lsetupapi
   # shellcheck disable=SC2086
   $cxx $FLAGS -isystem "/deps/fltk-release-$FLTK_VER" -isystem "$fb" $CORE app/gui_main.cpp \
     -o "$out/kscfg-gui.exe" "$fb/lib/libfltk_images.a" "$fb/lib/libfltk_png.a" \
     "$fb/lib/libfltk_jpeg.a" "$fb/lib/libfltk_z.a" "$fb/lib/libfltk.a" \
-    -lole32 -luuid -lcomctl32 -lws2_32 -lgdi32 -lwinspool -mwindows -static -static-libgcc -static-libstdc++
+    -lole32 -luuid -lcomctl32 -lws2_32 -lgdi32 -lwinspool -lsetupapi -mwindows -static -static-libgcc -static-libstdc++
   for f in data/ui/*/*.png data/ui/*/*.jpg; do mkdir -p "$out/$(dirname "$f")"; cp "$f" "$out/$f"; done
 
   {
