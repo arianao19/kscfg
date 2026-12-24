@@ -18,7 +18,7 @@ workspace and real-device verification remain pending (tasks 4.1b-4.4b).
 | Freestyle Edge RGB | `FS EDGE RGB` | layouts + `lighting/ledN.txt` per-key/mode syntax | `freestyle-edge-rgb` layout/LED/settings fixtures | [ ] connect, read-only inspect lighting |
 | TKO | `TKO` | layouts + lighting + settings | `tko` fixtures | [ ] connect, read-only inspect lighting |
 | Savant Elite2 | `SE2`, `KINESIS FP` | `active/pedals.txt` lines `[lpedal]>...` / `{lpedal}>...`; 7 positions | `savant-elite2` fixture + contract test | [ ] connect, read-only inspect pedals |
-| Advantage 360 Professional | wireless, ZMK Studio | USB CDC serial 12500 baud (verified codec/loopback/read-only GUI query) + gated BLE availability | ZMK protocol fixtures/loopback tests; BLE fails closed when native backend absent (task 5.5) | [ ] live device read-only then owner-approved apply/save (5.7); never flash firmware |
+| Advantage 360 Professional | wireless, ZMK Studio | USB CDC serial 12500 baud (verified codec/loopback/read-only GUI query) + BLE GATT on macOS | ZMK protocol fixtures/loopback tests; BLE reports unavailable where there is no native backend | [ ] live device read-only then owner-approved apply/save (5.7); never flash firmware |
 
 Release notes must only mark a model "supported" after its hardware checklist is completed and
 recorded; until then label it "descriptor/fixture verified; hardware verification pending".

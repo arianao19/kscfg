@@ -4,18 +4,20 @@ Unofficial community editor for Kinesis SmartSet keyboards and pedals. Not affil
 endorsed by Kinesis Corporation.
 
 kscfg reads and writes the same v-Drive text files as the official SmartSet apps. It runs
-offline, as a native program, on old and current macOS, Windows, Linux and BSD.
+offline, as a native program, on old and current macOS, Windows, Linux, FreeBSD and OpenBSD.
 
 ## Status
 
 Pre-release.
 
-- Advantage 360 SmartSet: reading and validating real v-Drive files is checked on firmware
-  1.0.80. Writing has not been tested on a real keyboard yet.
+- Advantage 360 SmartSet: reading, writing and restoring were tested on one real keyboard
+  (firmware 1.0.80, macOS). The keyboard applied the written layout, and the restored file was
+  byte-identical to the original.
 - Advantage2, Freestyle Pro, Freestyle Edge, Freestyle Edge RGB, TKO and Savant Elite2: file
   formats, key positions, action tokens and limits follow the official SmartSet apps. None of
   them has been tested on hardware.
-- Advantage 360 Professional (ZMK Studio over USB): read-only queries, not tested on hardware.
+- Advantage 360 Professional (ZMK Studio): read-only queries over USB, and over Bluetooth LE on
+  macOS. Not tested on that keyboard. Bluetooth on Linux and Windows is not implemented yet.
 
 Which builds were run on which systems: [`docs/testing/os-matrix.md`](docs/testing/os-matrix.md)
 and [`docs/build/toolchains.md`](docs/build/toolchains.md). Design decisions:
@@ -47,16 +49,17 @@ User guide: [`docs/USER-GUIDE.md`](docs/USER-GUIDE.md).
 
 ## Building
 
-The core is C++03 and needs only a compiler and `make`.
+The core is C++03 and needs only a compiler and GNU make (`gmake` on FreeBSD and OpenBSD).
 
 ```sh
 make check          # unit tests
 make cli check-cli  # CLI and its smoke tests
-make apps           # cli, tui, gui (gui needs FLTK: scripts/fetch-fltk.sh 1.4.5)
+make tui            # terminal interface
+make gui            # macOS only; run scripts/fetch-fltk.sh 1.4.5 first
 make fuzz           # fuzz driver with ASan/UBSan
 ```
 
-Scripts for macOS 10.6, Windows XP/x64 and Linux are in `scripts/build/`.
+Scripts for macOS 10.6, Windows XP/x64 and the Linux GUI are in `scripts/build/`.
 
 ## License
 

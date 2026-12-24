@@ -765,7 +765,10 @@ void cb_zmk_info(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     std::vector<std::string> ports = platform_list_serial_ports();
     std::string default_path = ports.empty() ? std::string() : ports[0];
-    const char *labels[] = {"ZMK Studio USB serial device path (read-only query)"};
+    std::vector<BleDevice> keyboards;
+    const Error ble_error = platform_list_ble_devices(&keyboards);
+    if (!keyboards.empty()) default_path = "ble:" + keyboards[0].id;
+    const char *labels[] = {"USB serial path or ble:ID of the keyboard (read-only query)"};
     std::vector<std::string> init;
     init.push_back(default_path);
     FormDialog dlg("ZMK Studio (Advantage 360 Professional) read-only info", 1, labels, init);
@@ -773,13 +776,18 @@ void cb_zmk_info(Fl_Widget *, void *data) {
     if (!dlg.show(&vals)) return;
     const std::string path = ascii_trim(vals[0]);
     if (path.empty()) {
-        fl_alert("Enter a USB CDC serial device path (e.g. /dev/cu.usbmodem... or COM3).");
+        std::string msg = "Enter a USB CDC serial device path (e.g. /dev/cu.usbmodem... or COM3).\n\nBluetooth: ";
+        msg += ble_error.ok() ? "no paired keyboard with ZMK Studio found; pair it in the system settings."
+                              : ble_error.message;
+        fl_alert("%s", msg.c_str());
         return;
     }
-    PlatformSerialTransport transport;
-    Error e = transport.open(path);
+    const bool use_ble = path.compare(0, 4, "ble:") == 0;
+    PlatformSerialTransport serial;
+    BleTransport ble;
+    Error e = use_ble ? ble.open(path.substr(4)) : serial.open(path);
     if (!e.ok()) { show_error(g, e); return; }
-    ZmkRpc rpc(&transport);
+    ZmkRpc rpc(use_ble ? static_cast<ZmkTransport *>(&ble) : &serial);
     ZmkDeviceInfo info;
     e = rpc.get_device_info(&info);
     if (!e.ok()) {
@@ -803,8 +811,7 @@ void cb_zmk_info(Fl_Widget *, void *data) {
         oss << "  layer " << keymap.layers[i].id << " " << keymap.layers[i].name
             << " (" << keymap.layers[i].bindings.size() << " bindings)\n";
     }
-    oss << "BLE: " << (zmk_ble_available_platform() ? "available" : zmk_ble_unavailable_reason())
-        << "\nRead-only query; no changes written, no firmware flashing.";
+    oss << "Read-only query; no changes written, no firmware flashing.";
     set_status(g, "ZMK Studio read-only info loaded");
     fl_message("%s", oss.str().c_str());
 }
@@ -1088,36 +1095,17 @@ void cb_settings(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     if (!g->opened) return;
     if (adv360_only(g, "Settings")) return;
-    const char *labels[] = {"Startup profile (1..9)", "Status speed (0..4, 0=off)", "Program lock (ON/OFF)"};
     std::vector<std::string> init;
     std::string v;
     if (g->ws.settings().get("profile", &v)) init.push_back(v); else init.push_back("1");
     if (g->ws.settings().get("status", &v)) init.push_back(v); else init.push_back("2");
     if (g->ws.settings().get("lock", &v)) init.push_back(v); else init.push_back("OFF");
-    if (!adv360_smartset_descriptor().settings_writable_by_user) {
-        // Official 360 app never writes settings.txt; show values and the keyboard shortcuts.
-        fl_message("settings.txt is read-only (same as the official SmartSet app).\n\n"
-                   "Active profile: %s\nStatus report speed: %s\nProgram lock: %s\n\n"
-                   "Change on the keyboard:\n  SmartSet + 1..9 = load profile\n"
-                   "  SmartSet + Right Ctrl + L = program lock on/off",
-                   init[0].c_str(), init[1].c_str(), init[2].c_str());
-        return;
-    }
-    FormDialog dlg("Global keyboard settings", 3, labels, init);
-    std::vector<std::string> vals;
-    if (!dlg.show(&vals)) return;
-    const char *keys[] = {"profile", "status", "lock"};
-    // Check all three first: a bad third value must not leave the first two half-applied.
-    for (int i = 0; i < 3; ++i) {
-        Error bad = adv360_validate_user_setting(keys[i], ascii_trim(vals[static_cast<size_t>(i)]));
-        if (!bad.ok()) { show_error(g, bad); return; }
-    }
-    for (int i = 0; i < 3; ++i) {
-        Error e = g->ws.patch_setting(keys[i], ascii_trim(vals[static_cast<size_t>(i)]));
-        if (!e.ok()) { show_error(g, e); return; }
-    }
-    refresh_list(g);
-    set_status(g, "settings saved as draft; review with Write");
+    // Official 360 app never writes settings.txt; show values and the keyboard shortcuts.
+    fl_message("settings.txt is read-only (same as the official SmartSet app).\n\n"
+               "Active profile: %s\nStatus report speed: %s\nProgram lock: %s\n\n"
+               "Change on the keyboard:\n  SmartSet + 1..9 = load profile\n"
+               "  SmartSet + Right Ctrl + L = program lock on/off",
+               init[0].c_str(), init[1].c_str(), init[2].c_str());
 }
 
 void cb_presets(Fl_Widget *, void *data) {
@@ -1241,13 +1229,13 @@ void cb_validate(Fl_Widget *, void *data) {
 void cb_write(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     if (!g->opened) return;
-    if (profile_readonly(g) && !g->ws.settings_dirty()) {
-        set_status(g, "profile 0 is factory read-only; no settings changes");
+    if (profile_readonly(g)) {
+        set_status(g, "profile 0 is factory read-only");
         return;
     }
-    if (g->legacy ? !g->lws.profile_dirty(g->profile) : !g->ws.any_dirty(g->profile)) {
+    if (g->legacy ? !g->lws.profile_dirty(g->profile) : !g->ws.profile_dirty(g->profile)) {
         set_status(g, "no pending changes");
-        fl_message("%s", "No pending changes. Edit a binding, LED, setting, or restore/import first; nothing was written.");
+        fl_message("%s", "No pending changes. Edit a binding or LED, or restore/import first; nothing was written.");
         return;
     }
     ValidationReport r = g->legacy ? g->lws.validation(g->profile) : g->ws.validation(g->profile);

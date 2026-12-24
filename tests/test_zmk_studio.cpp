@@ -196,21 +196,41 @@ TEST(zmk_rpc_unsaved_save_discard_and_errors) {
     malformed.pending_reads.push_back("not-a-frame");
     ZmkRpc rpc3(&malformed);
     CHECK(rpc3.get_device_info(0).code == ERR_PARSE);
-
-    CHECK(!zmk_ble_available_platform());
-    CHECK(!zmk_ble_unavailable_reason().empty());
 }
 
-TEST(zmk_ble_transport_reports_availability_and_fails_closed) {
-    ZmkBleTransport ble("ZMK-TEST");
-    CHECK_EQ_STR(ble.label(), "BLE ZMK-TEST");
-    CHECK(!ZmkBleTransport::reason().empty());
-    if (!ZmkBleTransport::available()) {
-        std::string bytes;
-        Error w = ble.write("x");
-        CHECK(w.code == ERR_UNSUPPORTED);
-        CHECK(!w.detail.empty());
-        Error r = ble.read(&bytes);
-        CHECK(r.code == ERR_UNSUPPORTED);
-    }
+TEST(zmk_rpc_reads_a_large_keymap_in_bluetooth_sized_chunks) {
+    std::string layer;
+    pb_write_string(&layer, 2, "layer");
+    std::string binding;
+    pb_write_sint(&binding, 1, 12);
+    pb_write_uint(&binding, 2, 0x070004);
+    for (int i = 0; i < 76; ++i) pb_write_message(&layer, 3, binding);
+    std::string keymap;
+    for (int i = 0; i < 20; ++i) pb_write_message(&keymap, 1, layer);
+    std::string payload;
+    pb_write_message(&payload, 1, keymap);
+    FakeZmkTransport t;
+    t.queue_response(1, 5, payload);
+    const std::string all = t.pending_reads[0];
+    t.pending_reads.clear();
+    for (size_t at = 0; at < all.size(); at += 27) t.pending_reads.push_back(all.substr(at, 27));
+    CHECK(t.pending_reads.size() > 256);
+    ZmkRpc rpc(&t);
+    ZmkKeymap out;
+    CHECK(rpc.get_keymap(&out).ok());
+    CHECK_EQ_INT(out.layers.size(), 20);
+    if (!out.layers.empty()) CHECK_EQ_INT(out.layers.back().bindings.size(), 76);
+}
+
+TEST(zmk_rpc_says_when_the_keyboard_is_locked) {
+    std::string meta;
+    pb_write_uint(&meta, 2, 1); // UNLOCK_REQUIRED
+    FakeZmkTransport t;
+    t.queue_response(7, 2, meta); // answer to an older request: ignored
+    t.queue_response(1, 2, meta);
+    ZmkRpc rpc(&t);
+    const Error e = rpc.get_keymap(0);
+    CHECK_EQ_INT(e.code, ERR_PERMISSION);
+    CHECK(e.message.find("unlock") != std::string::npos);
+    CHECK_EQ_INT(t.pending_reads.size(), 0);
 }

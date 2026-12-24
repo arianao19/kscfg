@@ -12,7 +12,7 @@
 namespace kinesis {
 
 // settings/settings.txt mixes firmware/model fields with a few user settings.
-// Reading never mutates; patch_user_setting only touches documented user keys.
+// kscfg only reads it, as the official app does.
 class Adv360Settings {
 public:
     Adv360Settings();
@@ -27,14 +27,11 @@ public:
     std::string firmware_right() const;
     std::string model() const;
 
-    Error patch_user_setting(const std::string &key, const std::string &value);
-
 private:
     LineDocument doc_;
     struct KeyValue {
         std::string key; // lower-case
         std::string value;
-        size_t line;
     };
     std::vector<KeyValue> values_;
     void rebuild();

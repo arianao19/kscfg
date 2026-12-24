@@ -227,11 +227,11 @@ void TuiModel::assign_picker_action() {
 }
 
 void TuiModel::start_write() {
-    if (profile_readonly() && !ws_->settings_dirty()) {
+    if (profile_readonly()) {
         set_status("profile 0 is factory read-only");
         return;
     }
-    if (!ws_->any_dirty(profile_)) {
+    if (!ws_->profile_dirty(profile_)) {
         set_status("no pending changes");
         return;
     }
@@ -310,7 +310,7 @@ void TuiModel::submit_prompt() {
         set_status("unknown position: " + want);
         return;
     }
-    if (profile_readonly() && prompt_kind_ != TUI_PROMPT_SETTING) {
+    if (profile_readonly()) {
         set_status("profile 0 is factory read-only");
         mode_ = TUI_BROWSE;
         return;
@@ -361,14 +361,6 @@ void TuiModel::submit_prompt() {
             has_rgb = true;
         }
         e = ws_->set_led(profile_, indicator - 1, func, has_rgb, r, g, b);
-    } else if (prompt_kind_ == TUI_PROMPT_SETTING) {
-        std::vector<std::string> w;
-        split_words(input, &w);
-        if (w.size() != 2) {
-            set_status("expected: key value");
-            return;
-        }
-        e = ws_->patch_setting(w[0], w[1]);
     } else if (prompt_kind_ == TUI_PROMPT_EXPORT) {
         if (input.empty()) {
             set_status("export directory required");
@@ -604,12 +596,8 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
     } else if (key.kind == TuiKey::CHAR && key.ch == 'L') {
         start_unlock();
     } else if (key.kind == TuiKey::CHAR && key.ch == 'g') {
-        if (adv360_smartset_descriptor().settings_writable_by_user) {
-            open_prompt(TUI_PROMPT_SETTING, "Setting: profile|status|lock value");
-        } else {
-            set_status("settings.txt is read-only; on the keyboard: SmartSet + 1-9 = profile, "
-                       "SmartSet + Right Ctrl + L = lock");
-        }
+        set_status("settings.txt is read-only; on the keyboard: SmartSet + 1-9 = profile, "
+                   "SmartSet + Right Ctrl + L = lock");
     } else if (key.kind == TuiKey::CHAR && key.ch == '/') {
         open_prompt(TUI_PROMPT_JUMP, "Jump to position token");
     } else if (key.kind == TuiKey::CHAR && key.ch == 'c') {
@@ -653,7 +641,7 @@ std::vector<std::string> TuiModel::render_lines(int rows, int cols) const {
     case TUI_BACKUP: return render_backup(rows, cols);
     case TUI_CONFIRM_RELOAD:
         return render_question(std::vector<std::string>(1, "Discard pending edits for profile " +
-                                   to_decimal(profile_) + " and settings, then reload from disk?"),
+                                   to_decimal(profile_) + ", then reload from disk?"),
                                rows, cols);
     case TUI_CONFIRM_UNLOCK: return render_question(lock_info_, rows, cols);
     case TUI_CONFIRM_QUIT:
@@ -671,7 +659,7 @@ std::vector<std::string> TuiModel::render_browse(int rows, int cols) const {
     std::string head = "kscfg  profile " + to_decimal(profile_) + "/9  layer " +
                        layer_name(layer_) + "  [" +
                        (profile_readonly() ? "factory read-only" :
-                        (ws_->any_dirty(profile_) ? "dirty" : "clean")) +
+                        (ws_->profile_dirty(profile_) ? "dirty" : "clean")) +
                        "]  E" + to_decimal(report.count(SEV_ERROR)) + " W" +
                        to_decimal(report.count(SEV_WARNING));
     out.push_back(clip_line(head, cols));

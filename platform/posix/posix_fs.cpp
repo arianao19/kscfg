@@ -102,6 +102,11 @@ Error write_all(int fd, const std::string &path, const std::string &bytes) {
 }
 
 Error sync_fd(int fd, const std::string &what, const std::string &path) {
+#if defined(F_FULLFSYNC)
+    // On macOS fsync() may leave data in the drive's own cache. Not every drive supports the
+    // full flush, so any failure falls back to fsync().
+    if (::fcntl(fd, F_FULLFSYNC) == 0) return Error();
+#endif
     for (;;) {
         if (::fsync(fd) == 0) return Error();
         if (errno == EINTR) continue;

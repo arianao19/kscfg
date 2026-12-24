@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "ble.h"
 #include "volume.h"
 
 #if defined(_WIN32)

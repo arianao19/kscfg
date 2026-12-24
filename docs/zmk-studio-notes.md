@@ -16,5 +16,12 @@ modified during this spike.
 - Protocol implemented in C++03 (`core/protobuf_wire.*`, `core/zmk_studio.*`) with loopback tests:
   framing roundtrip/split/malformed, `get_device_info`, `get_keymap`, `set_layer_binding`,
   `check_unsaved_changes`, `save_changes`, `discard_changes`, disconnect/malformed errors.
-- Not yet: BLE GATT transport, lock/capability negotiation from a
-  live device, GUI wireless panel, real hardware verify, BLE implementation. Never flash.
+- BLE GATT (`platform/ble.h`, `platform/macos/macos_ble.mm`): service
+  `00000000-0196-6107-c967-c5cfb1c2482a`, one characteristic `00000001-...` with write + indicate,
+  both only on an encrypted link; same framing as USB, at most 27 bytes per indication (ZMK
+  `app/src/studio/gatt_rpc_transport.c`). A paired keyboard is found among the connected devices,
+  not by scanning. The CoreBluetooth code was exercised against another BLE device (a mouse with a
+  write + notify characteristic), not against a ZMK keyboard.
+- Not yet: BLE on Linux (BlueZ) and Windows (WinRT), editing from the GUI/CLI, any test on a real
+  ZMK Studio keyboard. It is not confirmed that Kinesis' own firmware offers Studio over BLE.
+  Never flash.

@@ -19,6 +19,15 @@ not edited. No Kinesis v-Drive/device was mounted or written during these runs.
 - `tests`: 78 tests / 2430 checks / 0 failures.
 - `kscfg-cli` and `kscfg-tui` built; `tests/cli_smoke.sh` passed (`cli smoke OK`).
 
+## Re-run 2026-12-24
+
+- FreeBSD 13.0 arm64, OpenBSD 8.0 arm64, Debian 13 arm64 and Debian 4.0 etch amd64 (GCC 4.1.2):
+  142 tests / 4059 checks / 0 failures, CLI and TUI built, CLI smokes pass.
+- Linux eject: a FAT volume mounted by udisks for a normal user. `umount2` fails with EPERM,
+  `kscfg-cli eject` unmounts it through udisksctl, and a busy volume is reported as an error.
+- macOS 27 FAT image: `F_FULLFSYNC` succeeds; write, eject, re-attach, restore, eject gives the
+  original bytes.
+
 ## Windows XP (i386, UTM `XP Saakvm` clone, disposable)
 
 - Guest: Microsoft Windows XP Professional 5.1.2600 (cmd banner), i386.

@@ -9,7 +9,7 @@ Backends implement `FileSystem` (`core/transaction.h`) plus environment helpers 
 | fsync_file/fsync_dir | `fsync` on file/dir fd | `FlushFileBuffers` |
 | atomic replace | rename(2) over target after temp write + fsync | `MoveFileExW(MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)` |
 | create_exclusive | `O_CREAT|O_EXCL`; existing -> `ERR_BUSY` | `CREATE_NEW`; existing -> `ERR_BUSY` |
-| volumes/eject | mounted volume list; explicit eject via POSIX `umount2`/`unmount`; never automatic | `GetLogicalDrives` + `DeviceIoControl` lock/dismount; never automatic |
+| volumes/eject | mounted volume list; explicit eject via `diskutil` (macOS), `umount2` then `udisksctl` (Linux), `unmount` (BSD); never automatic | `GetLogicalDrives` + `DeviceIoControl` lock/dismount; never automatic |
 | app dirs/timestamp | XDG/home app-data dir; safe timestamp without `:` | `%APPDATA%/kscfg`; safe timestamp |
 | dialogs | FLTK `fl_message`/`fl_alert`/`fl_choice` in GUI; CLI/TUI text flows | same FLTK/text flows |
 | serial | termios raw 8N1 12500 for ZMK USB CDC | Win32 COM raw 8N1 12500 |

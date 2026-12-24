@@ -15,7 +15,7 @@ DeviceDescriptor make_legacy(const char *id, const char *name, const char *diale
                              const char *led_prefix, const char *settings_folder,
                              const char *settings_file, int profiles, int layers, int positions,
                              int indicators, int max_macros, int max_keystrokes,
-                             bool lighting, bool taphold, bool macros, bool settings_write,
+                             bool lighting, bool taphold, bool macros,
                              const char *open_instr, const char *reload_instr) {
     DeviceDescriptor d;
     d.id = id;
@@ -46,7 +46,6 @@ DeviceDescriptor make_legacy(const char *id, const char *name, const char *diale
     d.has_lighting = lighting;
     d.has_taphold = taphold;
     d.has_macros = macros;
-    d.settings_writable_by_user = settings_write;
     d.firmware_writable = false;
     d.has_documented_defaults = false;
     d.open_vdrive_instruction = open_instr;
@@ -63,34 +62,34 @@ std::vector<DeviceDescriptor> build_descriptors() {
     // no layer headers; keypad layer uses kp- prefix; settings are read-only in official app.
     out.push_back(make_legacy(
         "advantage2", "Advantage 2", "adv2", "ADVANTAGE2", "KINESIS KB", "active", "qwerty", "",
-        "", "active", "state.txt", 1, 2, 87, 0, 0, 0, false, true, true, false,
+        "", "active", "state.txt", 1, 2, 87, 0, 0, 0, false, true, true,
         "Connect the v-Drive with the documented Program + F1 shortcut.",
         "After ejecting, press the documented v-Drive reload hotkey."));
     out[1].volume_labels.push_back("ADV2");
     out.push_back(make_legacy(
         "freestyle-pro", "Freestyle Pro", "fs", "FS PRO", 0, "layouts", "layout", "", "",
-        "settings", "kbd_settings.txt", 9, 2, 95, 0, 100, 300, false, true, true, false,
+        "settings", "kbd_settings.txt", 9, 2, 95, 0, 100, 300, false, true, true,
         "Connect the v-Drive with the documented SmartSet v-Drive shortcut.",
         "After ejecting, press the documented layout reload shortcut."));
     out.push_back(make_legacy(
         "freestyle-edge", "Freestyle Edge", "fs", "FS EDGE", 0, "layouts", "layout", "", "",
-        "settings", "kbd_settings.txt", 9, 2, 95, 0, 100, 300, false, true, true, false,
+        "settings", "kbd_settings.txt", 9, 2, 95, 0, 100, 300, false, true, true,
         "Connect the v-Drive with the documented SmartSet v-Drive shortcut.",
         "After ejecting, press the documented layout reload shortcut."));
     out.push_back(make_legacy(
         "freestyle-edge-rgb", "Freestyle Edge RGB", "rgb", "FS EDGE RGB", 0, "layouts",
         "layout", "lighting", "led", "settings", "kbd_settings.txt", 9, 2, 95, 0, 100, 300,
-        true, true, true, false,
+        true, true, true,
         "Connect the v-Drive with the documented SmartSet v-Drive shortcut.",
         "After ejecting, press the documented layout reload shortcut."));
     out.push_back(make_legacy(
         "tko", "TKO", "tko", "TKO", 0, "layouts", "layout", "lighting", "led", "settings",
-        "kbd_settings.txt", 9, 2, 63, 0, 100, 300, true, true, true, false,
+        "kbd_settings.txt", 9, 2, 63, 0, 100, 300, true, true, true,
         "Connect the v-Drive with the documented SmartSet v-Drive shortcut.",
         "After ejecting, press the documented layout reload shortcut."));
     out.push_back(make_legacy(
         "savant-elite2", "Savant Elite2", "se2", "SE2", "KINESIS FP", "active", "pedals", "", "",
-        "active", "version.txt", 1, 1, 7, 0, 0, 0, false, false, true, false,
+        "active", "version.txt", 1, 1, 7, 0, 0, 0, false, false, true,
         "Connect the pedal v-Drive by sliding the underside switch to Program Mode.",
         "After ejecting, slide the switch back to Play Mode."));
     return out;

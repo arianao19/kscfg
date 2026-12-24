@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Standalone deterministic fuzz driver for environments without libFuzzer (for example Xcode's
 // clang). Build with sanitizers:
-//   clang++ -std=c++11 -O1 -g -fsanitize=address,undefined -Icore \
+//   clang++ -std=c++11 -O1 -g -fsanitize=address,undefined -Icore
 //     fuzz/fuzz_driver.cpp fuzz/fuzz_adv360_layout.cpp core/*.cpp -o build/fuzz_driver
 //   ./build/fuzz_driver 5000
 #include <cstdint>

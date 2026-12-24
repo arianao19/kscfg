@@ -23,7 +23,6 @@ void Adv360Settings::rebuild() {
             KeyValue kv;
             kv.key = ascii_lower(ascii_trim(key));
             kv.value = ascii_trim(value);
-            kv.line = i;
             values_.push_back(kv);
         }
     }
@@ -95,35 +94,6 @@ Error adv360_validate_user_setting(const std::string &key, const std::string &va
         }
         return Error();
     }
-    return Error();
-}
-
-Error Adv360Settings::patch_user_setting(const std::string &key, const std::string &value) {
-    const std::string k = ascii_lower(key);
-    Error v = adv360_validate_user_setting(k, value);
-    if (!v.ok()) return v;
-
-    // Official SmartSet app reads case-insensitively but always saves lock as ON/OFF.
-    std::string saved = value;
-    if (k == "lock") saved = (ascii_lower(value) == "on") ? "ON" : "OFF";
-    const std::string line_text = k + "=" + saved;
-    size_t found_line = doc_.line_count();
-    bool found = false;
-    for (size_t i = 0; i < values_.size(); ++i) {
-        if (values_[i].key == k) {
-            found_line = values_[i].line;
-            found = true;
-        }
-    }
-    if (found) {
-        // If duplicate keys exist, update the last one (same precedence as reading).
-        doc_.replace_line_text(found_line, line_text);
-    } else if (k == "lock") {
-        doc_.append_line(line_text);
-    } else {
-        doc_.insert_line(0, line_text);
-    }
-    rebuild();
     return Error();
 }
 

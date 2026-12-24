@@ -94,7 +94,6 @@ Error Adv360Workspace::open(FileSystem *fs, const std::string &device_root,
     e = fs->read_file(settings_path, &settings_bytes);
     if (!e.ok()) return e;
     ws.settings_ = Adv360Settings::parse(settings_bytes);
-    ws.settings_session_.load(settings_bytes);
     ws.profiles_.assign(static_cast<size_t>(ADV360_PROFILE_COUNT + 1), ProfileState());
     *out = ws;
     return Error();
@@ -327,7 +326,6 @@ Error Adv360Workspace::reload_settings() {
     Error e = fs_->read_file(path, &bytes);
     if (!e.ok()) return e;
     settings_ = Adv360Settings::parse(bytes);
-    settings_session_.load(bytes);
     return Error();
 }
 
@@ -365,22 +363,13 @@ Error Adv360Workspace::load_draft_from(int profile, const std::string &dir) {
     ProfileState *st = state(profile);
     std::string layout;
     std::string led;
-    std::string settings;
     bool layout_found = false;
     bool led_found = false;
-    bool settings_found = false;
     Error e = read_if_exists(fs_, join_path(dir, layout_rel_path(profile)), &layout, &layout_found);
     if (e.ok()) e = read_if_exists(fs_, join_path(dir, led_rel_path(profile)), &led, &led_found);
-    if (e.ok() && adv360_smartset_descriptor().settings_writable_by_user) {
-        e = read_if_exists(fs_, join_path(dir, settings_rel_path()), &settings, &settings_found);
-    }
     if (!e.ok()) return e;
-    if (!layout_found && !led_found && !settings_found) {
+    if (!layout_found && !led_found) {
         return make_error(ERR_NOT_FOUND, "folder has no files for this profile", 0, dir);
-    }
-    if (settings_found) {
-        settings_session_.apply(settings);
-        settings_ = Adv360Settings::parse(settings);
     }
     commit(st, layout_found ? layout : st->layout_session.current(),
            led_found ? led : st->led_session.current());
@@ -421,7 +410,7 @@ Error Adv360Workspace::export_snapshot(int profile, const std::string &dest_dir)
     if (has_led(*st)) {
         files.push_back(FileChange(led_rel_path(profile), st->led_session.current()));
     }
-    files.push_back(FileChange(settings_rel_path(), settings_session_.current()));
+    files.push_back(FileChange(settings_rel_path(), settings_.serialize()));
 
     std::string manifest = "version=1\nprofile=" + format_uint(profile) + "\n";
     for (size_t i = 0; i < files.size(); ++i) {
@@ -455,34 +444,15 @@ Error Adv360Workspace::import_snapshot(int profile, const std::string &src_dir) 
     return load_draft_from(profile, src_dir);
 }
 
-Error Adv360Workspace::patch_setting(const std::string &key, const std::string &value) {
-    if (!adv360_smartset_descriptor().settings_writable_by_user) {
-        return make_error(ERR_UNSUPPORTED,
-                          "settings.txt is read-only (official app never writes it); use the "
-                          "keyboard: SmartSet + 1-9 profile, SmartSet + Right Ctrl + L lock",
-                          0, key);
-    }
-    Adv360Settings edited = Adv360Settings::parse(settings_session_.current());
-    Error e = edited.patch_user_setting(key, value);
-    if (!e.ok()) return e;
-    settings_session_.apply(edited.serialize());
-    settings_ = edited;
-    return Error();
-}
-
 bool Adv360Workspace::profile_dirty(int profile) const {
     const ProfileState *st = state(profile);
     if (!st || !st->loaded) return false;
     return st->layout_session.dirty() || st->led_session.dirty();
 }
 
-bool Adv360Workspace::any_dirty(int profile) const {
-    return profile_dirty(profile) || settings_session_.dirty();
-}
-
 bool Adv360Workspace::has_unsaved() const {
     for (int p = 1; p <= ADV360_PROFILE_COUNT; ++p) if (profile_dirty(p)) return true;
-    return settings_session_.dirty();
+    return false;
 }
 
 ValidationReport Adv360Workspace::validation(int profile) const {
@@ -513,10 +483,6 @@ std::vector<FileChange> Adv360Workspace::plan(int profile) const {
                                          st->led_session.base()));
         }
     }
-    if (settings_session_.dirty()) {
-        changes.push_back(FileChange(settings_rel_path(), settings_session_.current(),
-                                     settings_session_.base()));
-    }
     return changes;
 }
 
@@ -543,9 +509,6 @@ int Adv360Workspace::changed_line_count(int profile) const {
 }
 
 Error Adv360Workspace::check_conflicts(int profile) const {
-    if (profile < 0 || profile > ADV360_PROFILE_COUNT) {
-        return make_error(ERR_INVALID_ARGUMENT, "profile must be 0 or 1..9");
-    }
     const std::vector<FileChange> changes = plan(profile);
     for (size_t i = 0; i < changes.size(); ++i) {
         std::string disk;
@@ -561,19 +524,9 @@ Error Adv360Workspace::check_conflicts(int profile) const {
 
 Error Adv360Workspace::apply(int profile, const std::string &timestamp,
                              TransactionResult *result, ProgressObserver *observer) {
-    if (profile < 0 || profile > ADV360_PROFILE_COUNT) {
-        return make_error(ERR_INVALID_ARGUMENT, "profile must be 0 (settings only) or 1..9");
-    }
-    if (profile > 0) {
-        Error e = load_profile(profile);
-        if (!e.ok()) return e;
-    }
-    // Last gate before the device: patch, import and restore check this too, but any
-    // future path that dirties settings.txt must still not reach the keyboard.
-    if (settings_session_.dirty() && !adv360_smartset_descriptor().settings_writable_by_user) {
-        return make_error(ERR_UNSUPPORTED, "settings.txt is read-only", 0, settings_rel_path());
-    }
-    Error e = check_conflicts(profile);
+    Error e = load_profile(profile);
+    if (!e.ok()) return e;
+    e = check_conflicts(profile);
     if (!e.ok()) return e;
     ValidationReport report = validation(profile);
     if (report.has_errors()) {
@@ -592,8 +545,7 @@ Error Adv360Workspace::apply(int profile, const std::string &timestamp,
     TransactionRequest req;
     req.device_root = root_;
     req.app_data_dir = app_;
-    req.profile = (profile == 0) ? std::string("settings")
-                                 : ("profile-" + format_uint(profile));
+    req.profile = "profile-" + format_uint(profile);
     req.timestamp = timestamp;
     req.changes = changes;
     TransactionEngine engine(fs_);
@@ -604,23 +556,18 @@ Error Adv360Workspace::apply(int profile, const std::string &timestamp,
     // Refresh sessions and parsed models from the new in-memory content (disk was verified).
     ProfileState *st = state(profile);
     for (size_t i = 0; i < changes.size(); ++i) {
-        if (profile > 0 && changes[i].rel_path == layout_rel_path(profile)) {
+        if (changes[i].rel_path == layout_rel_path(profile)) {
             st->layout_session.load(changes[i].new_bytes);
             st->layout = Adv360Layout::parse(changes[i].new_bytes);
-        } else if (profile > 0 && changes[i].rel_path == led_rel_path(profile)) {
+        } else {
             st->led_session.load(changes[i].new_bytes);
             st->led = Adv360LedFile::parse(changes[i].new_bytes);
             st->led_on_disk = true;
-        } else if (changes[i].rel_path == settings_rel_path()) {
-            settings_session_.load(changes[i].new_bytes);
-            settings_ = Adv360Settings::parse(changes[i].new_bytes);
         }
     }
-    if (st) {
-        st->undo.clear();
-        st->redo.clear();
-        revalidate(st);
-    }
+    st->undo.clear();
+    st->redo.clear();
+    revalidate(st);
     if (result) *result = exec_result;
     return Error();
 }

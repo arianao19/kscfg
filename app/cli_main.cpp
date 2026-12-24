@@ -137,7 +137,7 @@ void print_usage() {
         "  kscfg-cli eject --source DIR --yes\n"
         "  kscfg-cli unlock [--app-data DIR] [--yes]   (show/clear an interrupted write lock)\n"
         "  kscfg-cli zmk-ports\n"
-        "  kscfg-cli zmk-info --device PATH\n"
+        "  kscfg-cli zmk-info --device PATH|ble:ID   (ZMK Studio over USB or Bluetooth, read-only)\n"
         "  kscfg-cli set-led --source DIR --profile N --indicator 1..6 --func F [--rgb R,G,B] [--yes|--dry-run]\n"
         "  kscfg-cli set-setting ...   (refused: settings.txt is read-only, as in the official app)\n"
         "\n"
@@ -483,12 +483,6 @@ int cmd_edit(const Args &args) {
             return 2;
         }
         e = ws.set_led(profile, indicator - 1, func, has_rgb, r, g, b);
-    } else if (cmd == "set-setting") {
-        if (!args.has_opt("key") || !args.has_opt("value")) {
-            std::fprintf(stderr, "error: --key and --value are required\n");
-            return 2;
-        }
-        e = ws.patch_setting(args.opt("key"), args.opt("value"));
     } else {
         std::fprintf(stderr, "error: unknown edit command %s\n", cmd.c_str());
         return 2;
@@ -499,8 +493,7 @@ int cmd_edit(const Args &args) {
         return 1;
     }
 
-    const int work_profile = (cmd == "set-setting") ? 0 : profile;
-    return finish_workspace_change(args, ws, work_profile);
+    return finish_workspace_change(args, ws, profile);
 }
 
 // Shows issues and the full diff, then asks. Returns -1 to go ahead, else the exit code.
@@ -815,23 +808,30 @@ int cmd_unlock(const Args &args) {
 
 int cmd_zmk_ports() {
     std::vector<std::string> ports = platform_list_serial_ports();
-    if (ports.empty()) {
-        std::printf("no USB serial (CDC ACM) devices found\n");
-        return 0;
-    }
+    if (ports.empty()) std::printf("no USB serial (CDC ACM) devices found\n");
     for (size_t i = 0; i < ports.size(); ++i) std::printf("%s\n", ports[i].c_str());
+    std::vector<BleDevice> ble;
+    const Error e = platform_list_ble_devices(&ble);
+    if (!e.ok()) std::printf("Bluetooth: %s\n", e.message.c_str());
+    else if (ble.empty()) std::printf("no paired Bluetooth keyboard with ZMK Studio found\n");
+    for (size_t i = 0; i < ble.size(); ++i) {
+        std::printf("ble:%s\t%s\n", ble[i].id.c_str(), printable(ble[i].name).c_str());
+    }
     return 0;
 }
 
 int cmd_zmk_info(const Args &args) {
     if (!args.has_opt("device")) {
-        std::fprintf(stderr, "error: --device PATH is required (read-only ZMK Studio query)\n");
+        std::fprintf(stderr, "error: --device PATH or ble:ID is required (see zmk-ports; read-only query)\n");
         return 2;
     }
-    PlatformSerialTransport transport;
-    Error e = transport.open(args.opt("device"));
+    const std::string device = args.opt("device");
+    const bool use_ble = device.compare(0, 4, "ble:") == 0;
+    PlatformSerialTransport serial;
+    BleTransport ble;
+    Error e = use_ble ? ble.open(device.substr(4)) : serial.open(device);
     if (!e.ok()) { print_error(e); return 1; }
-    ZmkRpc rpc(&transport);
+    ZmkRpc rpc(use_ble ? static_cast<ZmkTransport *>(&ble) : &serial);
     ZmkDeviceInfo info;
     e = rpc.get_device_info(&info);
     if (!e.ok()) { print_error(e); return 1; }
@@ -848,8 +848,6 @@ int cmd_zmk_info(const Args &args) {
                     keymap.layers[i].name.c_str(),
                     static_cast<int>(keymap.layers[i].bindings.size()));
     }
-    std::printf("BLE: %s\n", zmk_ble_available_platform() ? "available" :
-                zmk_ble_unavailable_reason().c_str());
     return 0;
 }
 
@@ -904,9 +902,13 @@ int main(int argc, char **argv) {
     if (cmd == "zmk-ports") return cmd_zmk_ports();
     if (cmd == "zmk-info") return cmd_zmk_info(args);
     if (cmd == "set-remap" || cmd == "set-taphold" || cmd == "set-macro" ||
-        cmd == "disable" || cmd == "disable-macro" || cmd == "set-led" ||
-        cmd == "set-setting") {
+        cmd == "disable" || cmd == "disable-macro" || cmd == "set-led") {
         return cmd_edit(args);
+    }
+    if (cmd == "set-setting") {
+        std::fprintf(stderr, "error: settings.txt is read-only (official app never writes it); use the "
+                             "keyboard: SmartSet + 1-9 profile, SmartSet + Right Ctrl + L lock\n");
+        return 1;
     }
     std::fprintf(stderr, "error: unknown command %s (try --help)\n", cmd.c_str());
     return 2;

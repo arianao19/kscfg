@@ -28,7 +28,6 @@ TEST(adv360_descriptor_invariants) {
     CHECK(d.has_lighting);
     CHECK(d.has_taphold);
     CHECK(d.has_macros);
-    CHECK(!d.settings_writable_by_user); // mirrors official 360 app
     CHECK(!d.firmware_writable);
     CHECK_EQ_STR(adv360_layout_file_name(1), "layout1.txt");
     CHECK_EQ_STR(adv360_layout_file_name(9), "layout9.txt");

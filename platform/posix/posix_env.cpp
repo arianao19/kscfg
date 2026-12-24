@@ -9,11 +9,13 @@
 #include <string>
 #include <vector>
 
-#if defined(__APPLE__)
+#if defined(__APPLE__) || defined(__linux__)
 #include <climits>
-#include <crt_externs.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#endif
+#if defined(__APPLE__)
+#include <crt_externs.h>
 #endif
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -53,6 +55,46 @@ std::string unescape_mount_path(const std::string &s) {
         }
     }
     return out;
+}
+
+// Device mounted at `mount` (the last entry is the visible one), or empty.
+std::string mounted_device(const std::string &mount) {
+    std::string device;
+    std::FILE *f = std::fopen("/proc/mounts", "r");
+    if (!f) return device;
+    char line[4096];
+    while (std::fgets(line, sizeof(line), f)) {
+        const std::string s(line);
+        const size_t sp1 = s.find(' ');
+        const size_t sp2 = sp1 == std::string::npos ? sp1 : s.find(' ', sp1 + 1);
+        if (sp2 == std::string::npos) continue;
+        if (unescape_mount_path(s.substr(sp1 + 1, sp2 - sp1 - 1)) == mount) {
+            device = unescape_mount_path(s.substr(0, sp1));
+        }
+    }
+    std::fclose(f);
+    return device;
+}
+#endif
+
+#if defined(__APPLE__) || defined(__linux__)
+Error run_eject_tool(char **argv, const char *failure, const std::string &mount_path) {
+#if defined(__APPLE__)
+    char **env = *_NSGetEnviron();
+#else
+    char **env = environ;
+#endif
+    pid_t pid = 0;
+    const int spawn_error = posix_spawn(&pid, argv[0], 0, 0, argv, env);
+    if (spawn_error != 0) return posix_error_from_errno(spawn_error, "eject failed", mount_path);
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) return posix_error_from_errno(errno, "eject failed", mount_path);
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+        return make_error(ERR_IO, failure, 0, mount_path);
+    }
+    return Error();
 }
 #endif
 
@@ -114,10 +156,10 @@ Error posix_list_volumes(std::vector<VolumeInfo> *out) {
     std::fclose(f);
     return Error();
 #else
-    // BSD (FreeBSD/OpenBSD/NetBSD) getmntinfo.
+    // FreeBSD and OpenBSD. getmntinfo returns 0 on error, never a negative count.
     struct statfs *buf = 0;
     int count = getmntinfo(&buf, MNT_NOWAIT);
-    if (count < 0) return posix_error_from_errno(errno, "getmntinfo failed", "/");
+    if (count <= 0) return posix_error_from_errno(errno, "getmntinfo failed", "/");
     for (int i = 0; i < count; ++i) {
         const std::string path(buf[i].f_mntonname);
         if (out) out->push_back(VolumeInfo(path, base_name(path)));
@@ -133,9 +175,23 @@ bool posix_stdin_is_tty() {
 Error posix_eject_volume(const std::string &mount_path) {
     if (mount_path.empty()) return make_error(ERR_INVALID_ARGUMENT, "empty mount path");
 #if defined(__linux__)
-    if (umount2(mount_path.c_str(), 0) != 0) {
+    // umount(2) needs root; desktops mount USB drives through udisks, which lets the user unmount.
+    if (umount2(mount_path.c_str(), 0) == 0) return Error();
+    if (errno != EPERM) return posix_error_from_errno(errno, "unmount failed", mount_path);
+    char resolved[PATH_MAX];
+    if (!realpath(mount_path.c_str(), resolved)) {
         return posix_error_from_errno(errno, "unmount failed", mount_path);
     }
+    std::string device = mounted_device(resolved);
+    if (device.empty()) return make_error(ERR_INVALID_ARGUMENT, "not a mounted volume", 0, mount_path);
+    device.push_back('\0');
+    char tool[] = "/usr/bin/udisksctl";
+    char verb[] = "unmount";
+    char quiet[] = "--no-user-interaction";
+    char option[] = "--block-device";
+    char *argv[] = {tool, verb, quiet, option, &device[0], 0};
+    return run_eject_tool(argv, "unmount failed; close programs using the drive or unmount it in the "
+                                "file manager", mount_path);
 #elif defined(__APPLE__)
     // unmount(2) is refused for volumes the system mounted, so ask diskutil. It ejects a whole
     // disk: insist on a mount point, never the disk that merely holds this folder.
@@ -150,17 +206,8 @@ Error posix_eject_volume(const std::string &mount_path) {
     char tool[] = "/usr/sbin/diskutil";
     char verb[] = "eject";
     char *argv[] = {tool, verb, resolved, 0};
-    pid_t pid = 0;
-    const int spawn_error = posix_spawn(&pid, tool, 0, 0, argv, *_NSGetEnviron());
-    if (spawn_error != 0) return posix_error_from_errno(spawn_error, "eject failed", mount_path);
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) return posix_error_from_errno(errno, "eject failed", mount_path);
-    }
-    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
-        return make_error(ERR_IO, "eject failed; close programs using the drive or eject it in Finder",
-                          0, mount_path);
-    }
+    return run_eject_tool(argv, "eject failed; close programs using the drive or eject it in Finder",
+                          mount_path);
 #else
     if (unmount(mount_path.c_str(), 0) != 0) {
         return posix_error_from_errno(errno, "unmount failed", mount_path);

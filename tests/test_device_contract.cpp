@@ -58,7 +58,6 @@ TEST(device_registry_contract) {
     CHECK(find_descriptor_by_id("freestyle-edge-rgb")->has_lighting);
     CHECK(!find_descriptor_by_id("freestyle-edge")->has_lighting);
     CHECK(!find_descriptor_by_id("savant-elite2")->has_taphold);
-    CHECK(!find_descriptor_by_id("advantage2")->settings_writable_by_user);
 }
 
 TEST(device_contract_advantage2_fixture) {

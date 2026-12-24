@@ -37,12 +37,11 @@ artifacts (`build/kscfg-cli`, `build/kscfg-tui`, `build/kscfg-gui`) plus recorde
 | OpenBSD 8.0 arm64 VM (disposable) | tests + CLI/TUI + smoke |
 | Windows XP i686 (actual UTM guest, disposable clone) | CLI inspect/edit/backup/validate, TUI, GUI verified |
 | Snow Leopard 10.6.8 VM (disposable) | cross-built x86_64 slice: 144 tests/4100 checks, CLI/TUI, GUI launched on actual 10.6.8 |
-| Kinesis hardware | not performed; read-only-first checklist in `docs/testing/hardware-checklist.md` |
+| Kinesis hardware | Advantage 360 SmartSet, firmware 1.0.80, macOS: write, firmware reload and restore done (2026-12-22/23). Other models: not performed; checklist in `docs/testing/hardware-checklist.md` |
 
 ## Release gates (remaining)
 
-- Hardware-only: live serial/BLE ZMK verification, non-Adv360 hardware checklists, owner
-  acceptance write/restore demo. Tier 1 software packaging and conformance evidence are tracked
+- Hardware-only: live serial/BLE ZMK verification, non-Adv360 hardware checklists. Tier 1 software packaging and conformance evidence are tracked
   in `dist/`, `docs/ACCESSIBILITY.md`, and `docs/testing/platform-conformance.md`.
 - No real keyboard is modified during CI/emulation; hardware writes require explicit owner
   approval and `docs/SAFETY-CASE.md` bring-up sequence.

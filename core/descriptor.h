@@ -37,7 +37,6 @@ struct DeviceDescriptor {
     bool has_lighting;
     bool has_taphold;
     bool has_macros;
-    bool settings_writable_by_user;
     bool firmware_writable; // always false in v1 by policy
     bool has_documented_defaults; // absent entries are uncertain
 

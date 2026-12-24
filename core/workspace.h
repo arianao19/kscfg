@@ -39,7 +39,6 @@ public:
     Error clear_write_lock() { return kinesis::clear_write_lock(fs_, app_); }
 
     const Adv360Settings &settings() const { return settings_; }
-    const EditSession &settings_session() const { return settings_session_; }
     int active_profile() const { return settings_.active_profile(); }
     std::string firmware_right() const { return settings_.firmware_right(); }
     std::string model() const { return settings_.model(); }
@@ -65,7 +64,6 @@ public:
                         const std::string &cotrigger);
     Error set_led(int profile, int indicator, const std::string &func, bool has_rgb,
                   int r, int g, int b);
-    Error patch_setting(const std::string &key, const std::string &value);
     // One step per user action, layout and lighting together.
     Error undo(int profile);
     Error redo(int profile);
@@ -78,9 +76,7 @@ public:
     Error import_snapshot(int profile, const std::string &src_dir);
 
     bool profile_dirty(int profile) const;
-    bool settings_dirty() const { return settings_session_.dirty(); }
-    bool any_dirty(int profile) const;
-    bool has_unsaved() const; // any profile, or settings
+    bool has_unsaved() const; // any profile
     ValidationReport validation(int profile) const;
     std::vector<FileChange> plan(int profile) const;
     int changed_line_count(int profile) const;
@@ -120,8 +116,7 @@ private:
     FileSystem *fs_;
     std::string root_;
     std::string app_;
-    Adv360Settings settings_;
-    EditSession settings_session_;
+    Adv360Settings settings_; // read-only, as in the official app
     mutable std::vector<ProfileState> profiles_;
 
     ProfileState *state(int profile);

@@ -54,9 +54,6 @@ const DeviceDescriptor &adv360_smartset_descriptor() {
         d.has_lighting = true;
         d.has_taphold = true;
         d.has_macros = true;
-        // Official 360 app never writes settings.txt and the DPG says "do not edit"; the
-        // keyboard changes profile/lock/status itself (SmartSet + 1-9, + RCtrl + L).
-        d.settings_writable_by_user = false;
         d.firmware_writable = false;
         d.has_documented_defaults = true; // partial; missing entries are uncertain
         d.open_vdrive_instruction =

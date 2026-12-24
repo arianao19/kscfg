@@ -36,6 +36,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleShortVersionString</key><string>0.2.0</string>
 <key>CFBundleVersion</key><string>0.2.0</string>
 <key>NSHighResolutionCapable</key><true/>
+<key>NSBluetoothAlwaysUsageDescription</key><string>kscfg reads the key layout of a paired ZMK Studio keyboard over Bluetooth.</string>
 <key>LSMinimumSystemVersion</key><string>10.6</string>
 </dict></plist>
 PLIST

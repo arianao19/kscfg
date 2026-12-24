@@ -190,7 +190,6 @@ TEST(tui_prompt_editors_and_reload) {
     m.handle_key(TuiKey::character('f'), "t");
     m.handle_key(TuiKey::character('y'), "t");
     CHECK(!ws.profile_dirty(1));
-    CHECK(!ws.settings_dirty());
     CHECK_EQ_INT(ws.active_profile(), 1);
 }
 
@@ -264,7 +263,6 @@ TEST(tui_settings_write_refused_with_keyboard_hint) {
     m.handle_key(TuiKey::character('g'), "t");
     CHECK(m.mode() == TUI_BROWSE);
     CHECK(m.status().find("SmartSet") != std::string::npos);
-    CHECK(!ws.settings_dirty());
     CHECK_EQ_STR(fs.get_file("/dev/settings/settings.txt"), before);
 }
 

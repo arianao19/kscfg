@@ -38,7 +38,6 @@ TEST(workspace_open_and_inspect) {
     CHECK(ws.layout_exists(1));
     CHECK(ws.led_exists(1));
     CHECK(!ws.profile_dirty(1));
-    CHECK(!ws.any_dirty(1));
     ValidationReport r = ws.validation(1);
     CHECK(!r.has_errors());
     CHECK(!ws.load_profile(0).ok());
@@ -73,7 +72,6 @@ TEST(workspace_edit_plan_apply_transaction) {
     Error e = ws.apply(1, "2026-12-20T18-00-00", &res);
     CHECK(e.ok());
     CHECK(!ws.profile_dirty(1));
-    CHECK(!ws.any_dirty(1));
     const std::string written = fs.get_file("/dev/layouts/layout1.txt");
     CHECK(written.find("[a]>[b]") != std::string::npos);
     CHECK_EQ_STR(fs.get_file("/app/backups/2026-12-20T18-00-00/layouts/layout1.txt"),
@@ -90,8 +88,6 @@ TEST(workspace_settings_read_only_led_edit_writes_only_led) {
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
     CHECK(ws.load_profile(1).ok());
-    CHECK(ws.patch_setting("profile", "3").code == ERR_UNSUPPORTED); // official app parity
-    CHECK(ws.patch_setting("lock", "ON").code == ERR_UNSUPPORTED);
     CHECK(ws.set_led(1, 0, "caps", true, 10, 20, 30).ok());
     std::vector<FileChange> plan = ws.plan(1);
     CHECK_EQ_INT(plan.size(), 1);
@@ -102,7 +98,7 @@ TEST(workspace_settings_read_only_led_edit_writes_only_led) {
     CHECK_EQ_STR(fs.get_file("/dev/settings/settings.txt"), settings_before);
     CHECK_EQ_STR(fs.get_file("/dev/lighting/led1.txt"),
                  "[IND1]>[caps][10][20][30]\r\n[IND2]>[null]\r\n");
-    CHECK(!ws.any_dirty(1));
+    CHECK(!ws.profile_dirty(1));
 }
 
 TEST(workspace_conflict_blocks_write) {

@@ -150,10 +150,12 @@ If a write fails or a conflict is reported:
 
 - macOS 10.6 x86_64: cross-built slice is included in the universal `.app` (verified on an
   actual SnowLeopard 10.6.8 VM); modern arm64 uses FLTK 1.4.5.
-- Advantage360 Pro (wireless ZMK Studio): USB CDC serial codec/RPC and read-only GUI/CLI query
-  are implemented and loopback-tested; live hardware verification and native BLE GATT backend
-  remain pending (BLE reports unavailable/use USB safely). No flashing is ever performed.
+- Advantage360 Pro (ZMK Studio): read-only queries in the GUI and CLI, over USB on every system
+  and over Bluetooth LE on macOS. For Bluetooth, pair the keyboard in System Settings first; then
+  `kscfg-cli zmk-ports` lists it and `kscfg-cli zmk-info --device ble:ID` reads it. macOS asks once
+  for the Bluetooth permission. If the keyboard is locked, press its Studio unlock key. Not tested
+  on that keyboard yet. No flashing is ever performed.
 - Other SmartSet models: editing works in the GUI and CLI (see above) but has not been tested on
   that hardware; lighting editing for Edge RGB/TKO is not implemented.
-- Advantage 360: real-device reads are verified on firmware 1.0.80; the first write test is
-  done by the owner, one profile at a time (`docs/testing/hardware-checklist.md`).
+- Advantage 360: reading, writing and restoring were tested on one real keyboard (firmware 1.0.80,
+  macOS). On another firmware or system, start with `docs/testing/hardware-checklist.md`.

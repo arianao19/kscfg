@@ -1,7 +1,9 @@
 # Safety case
 
 Each safety claim below points to the code and the automated test that backs it. Reads of real
-Advantage 360 v-Drive files are verified; no write has been tested on a real keyboard yet.
+Advantage 360 v-Drive files are verified. Writing was tested on one real Advantage 360 (firmware
+1.0.80, macOS, 2026-12-22 and 2026-12-23): a remap on profile 9 was applied by the firmware and
+then restored byte for byte; a layout and lighting write on profile 2 read back identical.
 
 ## What the app does to a device (and does not do)
 
@@ -40,13 +42,15 @@ Advantage 360 v-Drive files are verified; no write has been tested on a real key
 - macOS 27 arm64 host: 96 tests / 2802 checks; CLI/TUI/GUI built and smoke-tested.
 - Linux modern (arm64 Debian) and old Linux (Debian 4.0 etch, glibc 2.3.6, GCC 4.1.2 C++98):
   tests/CLI/TUI/CLI smoke pass.
-- FreeBSD 13.0 arm64 and OpenBSD 8.0 arm64: tests 78/2430 (then) + CLI/TUI/smoke pass, UTM
-  disposable VMs.
+- FreeBSD 13.0 arm64 and OpenBSD 8.0 arm64 (UTM VMs, 2026-12-24): 142 tests / 4059 checks, CLI/TUI
+  build and all three CLI smoke tests pass.
 - Windows XP i686 real guest (UTM disposable clone + test ISO): CLI edit/backup/validate, Win32
   console TUI, FLTK GUI verified. Modern Windows x64 build remains open.
 
 ## Residual risks
 
+- Read-back goes through the operating system and may be served from its cache. It proves the file
+  was accepted, not that the keyboard stored it. Eject, re-open the v-Drive and check again.
 - Real firmware behavior (macro playback, tap-and-hold timing, empty-file regeneration, LED
   electrical behavior) and USB/FAT timing/cache/eject quirks cannot be fully emulated.
 - Other Kinesis models and Advantage360 Pro (ZMK Studio) have not been hardware-tested.

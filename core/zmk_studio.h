@@ -85,27 +85,8 @@ private:
                    uint32_t response_subsystem_field, std::string *response_payload);
 };
 
-// Serial transport (ZMK Studio via USB CDC ACM at 12500 baud 8N1).
 Error zmk_parse_keymap(const std::string &message, ZmkKeymap *out);
 Error zmk_parse_device_info(const std::string &message, ZmkDeviceInfo *out);
-bool zmk_ble_available_platform();
-std::string zmk_ble_unavailable_reason();
-
-// Native BLE GATT transport is compiled only on targets with an OS BLE API and explicit
-// opt-in (KINESIS_HAVE_NATIVE_BLE); otherwise availability reports false and operations
-// fail closed with ERR_UNSUPPORTED instead of spawning third-party tools or networking.
-class ZmkBleTransport : public ZmkTransport {
-public:
-    explicit ZmkBleTransport(const std::string &device_id);
-    virtual std::string label() const;
-    virtual Error write(const std::string &bytes);
-    virtual Error read(std::string *bytes);
-    static bool available();
-    static std::string reason();
-
-private:
-    std::string device_id_;
-};
 
 } // namespace kinesis
 

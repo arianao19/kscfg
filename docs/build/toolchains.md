@@ -24,8 +24,7 @@ compiler via `make check`.
   failures (also clean under ASan+UBSan); `make check-cli` = CLI smoke OK; `make fuzz` = 5000
   mutated iterations clean.
 - Apps on host: `build/kscfg-cli`, `build/kscfg-tui` (PTY smoke verified), `build/kscfg-gui`
-  (FLTK 1.4.5, arm64 Mach-O, minOS 27.2, starts/opens fixtures/auto-close exit 0), and
-  `build/hello_fltk` proof.
+  (FLTK 1.4.5, arm64 Mach-O, minOS 27.2, starts/opens fixtures/auto-close exit 0).
 - Modern Linux verification (Docker arm64 Debian bookworm, g++ C++03): `make check` 78/2430 pass,
   `make cli tui` build, `make check-cli` pass.
 - Old Linux verification (Docker amd64 `debian/eol:etch` = Debian 4.0, glibc 2.3.6, GCC 4.1.2,

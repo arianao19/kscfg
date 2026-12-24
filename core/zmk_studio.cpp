@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "zmk_studio.h"
 
+#include "adv360_catalog.h"
 #include "protobuf_wire.h"
 
 namespace kinesis {
@@ -9,6 +10,17 @@ namespace {
 const unsigned char kSof = 0xAB;
 const unsigned char kEsc = 0xAC;
 const unsigned char kEof = 0xAD;
+// Far above any real keymap; only stops a device that talks without ever answering.
+const size_t kMaxResponseBytes = 1024 * 1024;
+
+Error meta_error(uint32_t code) {
+    if (code == 1) {
+        return make_error(ERR_PERMISSION, "keyboard is locked for ZMK Studio; press its Studio unlock key "
+                                          "and try again");
+    }
+    if (code == 2) return make_error(ERR_UNSUPPORTED, "keyboard firmware does not support this request");
+    return make_error(ERR_UNSUPPORTED, "ZMK Studio meta error", 0, "code=" + format_uint(static_cast<int>(code)));
+}
 } // namespace
 
 std::string ZmkFraming::encode(const std::string &payload) {
@@ -70,11 +82,13 @@ Error ZmkRpc::transact(uint32_t subsystem_field, const std::string &request_payl
     Error e = transport_->write(ZmkFraming::encode(request));
     if (!e.ok()) return e;
 
-    for (int attempts = 0; attempts < 256; ++attempts) {
+    // Bluetooth delivers at most 27 bytes per read, so count bytes, not reads.
+    for (size_t received = 0; received < kMaxResponseBytes;) {
         std::vector<std::string> frames;
         std::string chunk;
         e = transport_->read(&chunk);
         if (!e.ok()) return e;
+        received += chunk.size() + 1;
         e = decoder_.feed(chunk, &frames);
         if (!e.ok()) return e;
         for (size_t f = 0; f < frames.size(); ++f) {
@@ -94,23 +108,25 @@ Error ZmkRpc::transact(uint32_t subsystem_field, const std::string &request_payl
             uint32_t rid = 0;
             std::string subsystem;
             bool have_subsystem = false;
+            Error refused;
             while (pb_next_field(request_response, &rp, &rfield)) {
                 if (rfield.field == 1 && rfield.wire_type == 0) rid = rfield.uint_value;
                 else if (rfield.field == response_subsystem_field && rfield.wire_type == 2) {
                     subsystem = rfield.bytes;
                     have_subsystem = true;
                 } else if (rfield.field == 2 && rfield.wire_type == 2) {
-                    // zmk.meta.Response simple error; propagate as unsupported/protocol error
+                    // zmk.meta.Response simple_error
                     size_t mp = 0;
                     PbField mf;
                     while (pb_next_field(rfield.bytes, &mp, &mf)) {
                         if (mf.field == 2 && mf.wire_type == 0) {
-                            return make_error(ERR_UNSUPPORTED, "ZMK Studio meta error");
+                            refused = meta_error(mf.uint_value);
                         }
                     }
                 }
             }
             if (rid != request_id) continue; // stale response
+            if (!refused.ok()) return refused;
             if (!have_subsystem) return make_error(ERR_PARSE, "ZMK response missing subsystem");
             if (response_payload) *response_payload = subsystem;
             return Error();
@@ -292,53 +308,5 @@ Error ZmkRpc::discard_changes(bool *ok) {
     if (ok) *ok = value;
     return Error();
 }
-
-bool zmk_ble_available_platform() {
-#if defined(KINESIS_HAVE_NATIVE_BLE) && KINESIS_HAVE_NATIVE_BLE
-    return true;
-#else
-    return false;
-#endif
-}
-
-std::string zmk_ble_unavailable_reason() {
-#if defined(KINESIS_HAVE_NATIVE_BLE) && KINESIS_HAVE_NATIVE_BLE
-    return "Native BLE backend compiled, but no bonded ZMK Studio device is open.";
-#elif defined(__APPLE__)
-    return "Native CoreBluetooth backend not linked in this build "
-           "(requires macOS 10.7+ ObjC++ target and KINESIS_HAVE_NATIVE_BLE); "
-           "use USB serial (CDC ACM 12500 baud).";
-#elif defined(_WIN32)
-    return "Native WinRT BLE GATT backend not linked in this build "
-           "(Windows 10+ target and KINESIS_HAVE_NATIVE_BLE); "
-           "use USB serial (CDC ACM 12500 baud).";
-#else
-    return "Native BlueZ/D-Bus BLE backend not linked in this build "
-           "(requires libdbus/BlueZ and KINESIS_HAVE_NATIVE_BLE); "
-           "use USB serial (CDC ACM 12500 baud).";
-#endif
-}
-
-ZmkBleTransport::ZmkBleTransport(const std::string &device_id) : device_id_(device_id) {}
-
-std::string ZmkBleTransport::label() const {
-    return device_id_.empty() ? std::string("BLE") : ("BLE " + device_id_);
-}
-
-Error ZmkBleTransport::write(const std::string &) {
-    if (!available()) {
-        return make_error(ERR_UNSUPPORTED, "BLE transport unavailable",
-                          0, zmk_ble_unavailable_reason());
-    }
-    return make_error(ERR_UNSUPPORTED, "BLE GATT transport backend not implemented");
-}
-
-Error ZmkBleTransport::read(std::string *) {
-    return write(std::string());
-}
-
-bool ZmkBleTransport::available() { return zmk_ble_available_platform(); }
-
-std::string ZmkBleTransport::reason() { return zmk_ble_unavailable_reason(); }
 
 } // namespace kinesis

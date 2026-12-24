@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Optional libFuzzer harness. Build example:
-//   clang++ -std=c++03 -fsanitize=fuzzer,address,undefined -Icore \
+//   clang++ -std=c++03 -fsanitize=fuzzer,address,undefined -Icore
 //     fuzz/fuzz_adv360_layout.cpp core/*.cpp -o build/fuzz_layout
 #include <stddef.h>
 #include <stdint.h>

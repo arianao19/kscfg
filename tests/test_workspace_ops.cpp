@@ -106,14 +106,12 @@ TEST(workspace_import_and_restore_never_touch_settings_txt) {
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
     CHECK(ws.import_snapshot(1, "/src").ok());
-    CHECK(!ws.settings_dirty());
     TransactionResult res;
     CHECK(ws.apply(1, "2026-12-22T00-00-00", &res).ok());
     CHECK_EQ_STR(fs.get_file("/dev/settings/settings.txt"), before);
     // A backup holding different settings must not bring them back either.
     fs.add_file("/app/backups/2026-12-22T00-00-00/settings/settings.txt", "profile=9\r\n");
     CHECK(ws.restore_backup(1, "2026-12-22T00-00-00").ok());
-    CHECK(!ws.settings_dirty());
     CHECK(ws.apply(1, "2026-12-22T00-00-01", &res).ok());
     CHECK_EQ_STR(fs.get_file("/dev/settings/settings.txt"), before);
 }

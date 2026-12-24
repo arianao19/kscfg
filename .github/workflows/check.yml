@@ -1,0 +1,28 @@
+name: check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: make check cli tui
+      - run: make check-cli
+      - run: make fuzz
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: |
+          mkdir -p build
+          g++ -std=c++03 -O1 -Wall -Wextra -fno-exceptions -fno-rtti -I. -Icore app/cli_main.cpp \
+            core/*.cpp platform/win32/*.cpp -static -lsetupapi -ladvapi32 -o build/kscfg-cli.exe
+      - run: sh tests/cli_smoke.sh
