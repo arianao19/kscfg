@@ -6,7 +6,6 @@
 #include <vector>
 
 #include "ble.h"
-#include "volume.h"
 
 #if defined(_WIN32)
 #include "win32/win32_fs.h"

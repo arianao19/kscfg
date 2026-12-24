@@ -22,19 +22,19 @@ void ws_setup(FakeFileSystem &fs) {
 }
 } // namespace
 
-TEST(workspace_disable_macro_and_reload) {
+TEST(workspace_reset_macro_and_reload) {
     FakeFileSystem fs;
     ws_setup(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    CHECK(ws.disable_macro(1, 0, "q", "").ok());
+    CHECK(ws.reset_macro(1, 0, "q", "").ok());
     CHECK(ws.layout(1).serialize().find("*{q}>{h}{i}") != std::string::npos);
     CHECK(ws.profile_dirty(1));
     CHECK(ws.reload_profile(1).ok());
     CHECK(!ws.profile_dirty(1));
     CHECK(ws.layout(1).serialize().find("{q}>{h}{i}") != std::string::npos);
-    CHECK(ws.disable_macro(1, 0, "q", "").code == ERR_OK);
-    CHECK(ws.disable_macro(1, 0, "q", "lctr").code == ERR_NOT_FOUND);
+    CHECK(ws.reset_macro(1, 0, "q", "").code == ERR_OK);
+    CHECK(ws.reset_macro(1, 0, "q", "lctr").code == ERR_NOT_FOUND);
 }
 
 TEST(workspace_preset_is_single_draft) {

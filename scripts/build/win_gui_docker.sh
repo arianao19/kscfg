@@ -65,7 +65,7 @@ inside_build() {
   # shellcheck disable=SC2086
   $cxx $FLAGS $CORE app/cli_main.cpp -o "$out/kscfg-cli.exe" -static -static-libgcc -static-libstdc++ -lsetupapi
   # shellcheck disable=SC2086
-  $cxx $FLAGS $CORE app/tui_model.cpp app/tui_main_win.cpp -o "$out/kscfg-tui.exe" -static -static-libgcc -static-libstdc++ -lsetupapi
+  $cxx $FLAGS $CORE app/tui_screen.cpp app/tui_model.cpp app/tui_zmk.cpp app/tui_main.cpp app/tui_term_win.cpp -o "$out/kscfg-tui.exe" -static -static-libgcc -static-libstdc++ -lsetupapi
   # shellcheck disable=SC2086
   $cxx $FLAGS -isystem "/deps/fltk-release-$FLTK_VER" -isystem "$fb" $CORE app/gui_main.cpp \
     -o "$out/kscfg-gui.exe" "$fb/lib/libfltk_images.a" "$fb/lib/libfltk_png.a" \

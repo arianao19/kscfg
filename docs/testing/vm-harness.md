@@ -34,9 +34,9 @@ untouched.
 CXX=clang++
 FLAGS="-std=c++03 -O2 -g -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion \
   -fno-exceptions -fno-rtti -I. -Icore -Itests"
-# compile core/line_document.cpp ... platform/posix/*.cpp app/tui_model.cpp tests/*.cpp
+# compile core/line_document.cpp ... platform/posix/*.cpp app/tui_screen.cpp app/tui_model.cpp app/tui_zmk.cpp tests/*.cpp
 ./tests
-# then compile app/cli_main.cpp and app/tui_main.cpp and run tests/cli_smoke.sh
+# then compile app/cli_main.cpp and app/tui_*.cpp (without tui_term_win.cpp) and run tests/cli_smoke.sh
 ```
 
 Old Linux (glibc 2.3.6) used Debian 4.0 `etch` with GCC 4.1.2 and the equivalent flags with

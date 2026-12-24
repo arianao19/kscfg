@@ -3,42 +3,18 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstring>
 
-#include "descriptor.h"
-#include "device_registry.h"
 #include "presets.h"
 
 namespace kinesis {
 
 namespace {
 
-std::string clip_line(const std::string &s, int cols) {
-    const std::string safe = printable(s);
-    if (cols <= 0 || static_cast<int>(safe.size()) <= cols) return safe;
-    return safe.substr(0, static_cast<size_t>(cols));
-}
-
-// Moves *scroll so that `selected` is inside a window of `visible` rows.
-void scroll_to(int selected, int visible, int *scroll) {
-    if (selected < *scroll) *scroll = selected;
-    if (selected >= *scroll + visible) *scroll = selected - visible + 1;
-    if (*scroll < 0) *scroll = 0;
-}
-
-bool is_yes(const TuiKey &k) { return k.kind == TuiKey::CHAR && (k.ch == 'y' || k.ch == 'Y'); }
-bool is_no(const TuiKey &k) {
-    return k.kind == TuiKey::ESC || (k.kind == TuiKey::CHAR && (k.ch == 'n' || k.ch == 'N'));
-}
-
 std::string to_decimal(int v) {
     char buf[32];
     std::snprintf(buf, sizeof(buf), "%d", v);
     return std::string(buf);
-}
-
-bool contains_ci(const std::string &haystack, const std::string &needle) {
-    if (needle.empty()) return true;
-    return ascii_lower(haystack).find(ascii_lower(needle)) != std::string::npos;
 }
 
 void split_words(const std::string &s, std::vector<std::string> *out) {
@@ -52,69 +28,34 @@ void split_words(const std::string &s, std::vector<std::string> *out) {
     }
 }
 
-std::string layer_name(int layer) { return ascii_trim(adv360_layer_token(layer)); }
-
-std::string format_entry(const Adv360Entry &e) {
-    if (e.kind == ADV360_ENTRY_REMAP) {
-        return "[" + e.position + "]>[" + e.action + "]";
-    }
-    if (e.kind == ADV360_ENTRY_TAPHOLD) {
-        return "[" + e.taphold.position + "]>[" + e.taphold.tap + "][t&h" +
-               to_decimal(e.taphold.ms) + "][" + e.taphold.hold + "]";
-    }
-    if (e.kind == ADV360_ENTRY_MACRO) {
-        std::string out;
-        if (e.macro.has_cotrigger) out += "{" + e.macro.cotrigger + "}";
-        out += "{" + e.macro.trigger + "}>";
-        for (size_t i = 0; i < e.macro.tokens.size(); ++i) out += "{" + e.macro.tokens[i] + "}";
-        return out;
-    }
-    return "";
-}
-
 } // namespace
 
-TuiModel::TuiModel(Adv360Workspace *ws, int initial_profile)
-    : ws_(ws), profile_(initial_profile), layer_(0), selected_(0), scroll_(0),
-      mode_(TUI_BROWSE), quit_(false), picker_selected_(0), picker_scroll_(0),
-      prompt_kind_(TUI_PROMPT_JUMP), preset_selected_(0), backup_selected_(0),
-      backup_scroll_(0), confirm_scroll_(0) {
+TuiModel::TuiModel(SmartSetWorkspace *ws, Adv360Workspace *adv, EjectFn eject_fn, int initial_profile)
+    : ws_(ws), adv_(adv), eject_(eject_fn), profile_(initial_profile), layer_(0), selected_(0),
+      scroll_(0), mode_(TUI_BROWSE), picker_selected_(0), picker_scroll_(0),
+      prompt_kind_(TUI_PROMPT_JUMP), preset_selected_(0), backup_selected_(0), backup_scroll_(0),
+      confirm_scroll_(0) {
     build_positions();
+    for (size_t i = 0; i < positions_.size(); ++i) {
+        if (positions_[i] == "caps") selected_ = static_cast<int>(i);
+    }
 }
 
+// The other models name keys per layer.
 void TuiModel::build_positions() {
-    positions_.clear();
-    size_t count = 0;
-    const Adv360PositionDef *positions = adv360_positions(&count);
-    for (size_t i = 0; i < count; ++i) {
-        if (positions[i].programmable) positions_.push_back(positions[i].token);
-    }
-    selected_ = 0;
-    for (size_t i = 0; i < positions_.size(); ++i) {
-        if (positions_[i] == "caps") {
-            selected_ = static_cast<int>(i);
-            break;
-        }
-    }
+    positions_ = ws_->positions(layer_);
+    const int count = static_cast<int>(positions_.size());
+    if (selected_ >= count) selected_ = count > 0 ? count - 1 : 0;
 }
 
 Error TuiModel::init() {
-    if (!ws_) return make_error(ERR_INTERNAL, "no workspace");
-    if (profile_ < 1 || profile_ > ADV360_PROFILE_COUNT) {
-        const int active = ws_->active_profile();
-        profile_ = (active >= 1 && active <= 9) ? active : 1;
+    if (profile_ == 0) {
+        profile_ = ws_->active_profile();
+        if (profile_ < ws_->first_profile() || profile_ > ws_->last_profile()) profile_ = ws_->first_profile();
     }
     Error e = ws_->load_profile(profile_);
-    if (!e.ok()) return e;
-    mode_ = TUI_BROWSE;
-    quit_ = false;
-    status_ = "ready";
-    return Error();
-}
-
-void TuiModel::set_error(const Error &e) {
-    status_ = "error: " + e.message;
-    if (!e.detail.empty()) status_ += " (" + e.detail + ")";
+    if (e.ok()) set_status("ready");
+    return e;
 }
 
 std::string TuiModel::selected_position() const {
@@ -122,34 +63,10 @@ std::string TuiModel::selected_position() const {
     return positions_[static_cast<size_t>(selected_)];
 }
 
-std::string TuiModel::entry_summary_at(int position_index) const {
-    if (!ws_ || profile_ == 0 || position_index < 0 ||
-        position_index >= static_cast<int>(positions_.size())) {
-        return std::string();
-    }
-    const std::string &pos = positions_[static_cast<size_t>(position_index)];
-    size_t idx = 0;
-    if (ws_->layout(profile_).find_effective_binding(layer_, pos, &idx)) {
-        return format_entry(ws_->layout(profile_).line(idx).entry);
-    }
-    return std::string();
-}
-
-std::string TuiModel::default_summary_at(int position_index) const {
-    if (position_index < 0 || position_index >= static_cast<int>(positions_.size())) {
-        return std::string();
-    }
-    std::string def;
-    if (adv360_default_action(layer_, positions_[static_cast<size_t>(position_index)], &def)) {
-        return def;
-    }
-    return "(uncertain)";
-}
-
 bool TuiModel::switch_profile(int delta) {
-    int next = profile_ + delta;
-    if (next < 0 || next > ADV360_PROFILE_COUNT) {
-        set_status("profile out of range 0..9");
+    const int next = profile_ + delta;
+    if (next < (adv_ ? 0 : ws_->first_profile()) || next > ws_->last_profile()) {
+        set_status("no such profile");
         return false;
     }
     if (next == 0) {
@@ -169,42 +86,41 @@ bool TuiModel::switch_profile(int delta) {
     return true;
 }
 
-void TuiModel::cycle_layer(int delta) {
-    int next = layer_ + delta;
-    while (next < 0) next += ADV360_LAYER_COUNT;
-    while (next >= ADV360_LAYER_COUNT) next -= ADV360_LAYER_COUNT;
-    layer_ = next;
-    set_status("layer " + layer_name(layer_));
+void TuiModel::select_layer(int layer) {
+    if (layer < 0 || layer >= ws_->layer_count()) return;
+    layer_ = layer;
+    build_positions();
+    set_status("layer " + ws_->layer_label(layer_));
 }
 
-void TuiModel::move_selection(int delta) {
-    if (positions_.empty()) return;
-    int next = selected_ + delta;
-    if (next < 0) next = 0;
-    if (next >= static_cast<int>(positions_.size())) next = static_cast<int>(positions_.size()) - 1;
-    selected_ = next;
+void TuiModel::finish_edit(const Error &e, const std::string &done) {
+    if (e.ok()) set_status(done);
+    else set_error(e);
+}
+
+void TuiModel::ask(TuiMode mode, const std::string &question) {
+    question_.assign(1, question);
+    mode_ = mode;
+}
+
+void TuiModel::eject() {
+    mode_ = TUI_BROWSE;
+    const Error e = eject_(ws_->device_root());
+    if (!e.ok()) {
+        set_error(e);
+        return;
+    }
+    farewell_ = "ejected " + ws_->device_root() + ". " + ws_->descriptor().reload_instruction;
+    quit_ = true;
 }
 
 void TuiModel::update_picker_results() {
-    picker_results_.clear();
-    size_t count = 0;
-    const Adv360ActionDef *actions = adv360_actions(&count);
-    for (size_t i = 0; i < count; ++i) {
-        const Adv360ActionDef &a = actions[i];
-        if (query_.empty() || contains_ci(a.token, query_) || contains_ci(a.description, query_) ||
-            contains_ci(a.group, query_)) {
-            picker_results_.push_back(&a);
-        }
-    }
-    if (picker_selected_ >= static_cast<int>(picker_results_.size())) {
-        picker_selected_ = picker_results_.empty() ? 0 : static_cast<int>(picker_results_.size()) - 1;
-    }
-    if (picker_selected_ < 0) picker_selected_ = 0;
+    picker_results_ = ws_->find_actions(query_);
+    picker_selected_ = 0;
 }
 
 void TuiModel::open_picker() {
     query_.clear();
-    picker_selected_ = 0;
     picker_scroll_ = 0;
     update_picker_results();
     mode_ = TUI_PICKER;
@@ -216,13 +132,13 @@ void TuiModel::assign_picker_action() {
         set_status("no matching actions");
         return;
     }
-    const Adv360ActionDef *a = picker_results_[static_cast<size_t>(picker_selected_)];
-    Error e = ws_->set_remap(profile_, layer_, selected_position(), a->token);
+    const ActionChoice &a = picker_results_[static_cast<size_t>(picker_selected_)];
+    Error e = ws_->set_remap(profile_, layer_, selected_position(), a.token);
     if (!e.ok()) {
         set_error(e);
         return;
     }
-    status_ = "assigned " + selected_position() + " -> " + a->token;
+    status_ = "assigned " + selected_position() + " -> " + a.token;
     mode_ = TUI_BROWSE;
 }
 
@@ -260,10 +176,8 @@ void TuiModel::confirm_write(const std::string &timestamp) {
         mode_ = TUI_BROWSE;
         return;
     }
-    backup_dir_ = res.backup_dir;
     status_ = "written and verified: " + to_decimal(static_cast<int>(res.written.size())) +
-              " file(s); backup " + backup_dir_ + "; " +
-              adv360_smartset_descriptor().reload_instruction;
+              " file(s); press e to eject; backup " + res.backup_dir;
     mode_ = TUI_BROWSE;
 }
 
@@ -278,11 +192,11 @@ void TuiModel::start_unlock() {
         set_status("no write lock");
         return;
     }
-    lock_info_.clear();
-    lock_info_.push_back("Clear the write lock? Another kscfg may be writing right now.");
-    lock_info_.push_back("last phase: " + (info.phase.empty() ? std::string("-") : info.phase));
-    lock_info_.push_back("backup: " + (info.backup_dir.empty() ? std::string("-") : info.backup_dir));
-    lock_info_.push_back("If a write was interrupted, check the files and restore that backup.");
+    question_.clear();
+    question_.push_back("Clear the write lock? Another kscfg may be writing right now.");
+    question_.push_back("last phase: " + (info.phase.empty() ? std::string("-") : info.phase));
+    question_.push_back("backup: " + (info.backup_dir.empty() ? std::string("-") : info.backup_dir));
+    question_.push_back("If a write was interrupted, check the files and restore that backup.");
     mode_ = TUI_CONFIRM_UNLOCK;
 }
 
@@ -300,7 +214,7 @@ void TuiModel::submit_prompt() {
     if (prompt_kind_ == TUI_PROMPT_JUMP) {
         const std::string want = ascii_lower(input);
         for (size_t i = 0; i < positions_.size(); ++i) {
-            if (positions_[i] == want) {
+            if (ascii_lower(positions_[i]) == want) {
                 selected_ = static_cast<int>(i);
                 set_status("jumped to " + want);
                 mode_ = TUI_BROWSE;
@@ -341,6 +255,14 @@ void TuiModel::submit_prompt() {
         }
         const std::string cotrigger = (w[1] == "-") ? std::string() : w[1];
         e = ws_->set_macro(profile_, layer_, w[0], cotrigger, tokens);
+    } else if (prompt_kind_ == TUI_PROMPT_REMOVE_MACRO) {
+        std::vector<std::string> w;
+        split_words(input, &w);
+        if (w.empty() || w.size() > 2) {
+            set_status("expected: trigger [cotrigger]");
+            return;
+        }
+        e = ws_->reset_macro(profile_, layer_, w[0], w.size() > 1 ? w[1] : std::string());
     } else if (prompt_kind_ == TUI_PROMPT_LED) {
         std::vector<std::string> w;
         split_words(input, &w);
@@ -360,13 +282,13 @@ void TuiModel::submit_prompt() {
             }
             has_rgb = true;
         }
-        e = ws_->set_led(profile_, indicator - 1, func, has_rgb, r, g, b);
+        e = adv_->set_led(profile_, indicator - 1, func, has_rgb, r, g, b);
     } else if (prompt_kind_ == TUI_PROMPT_EXPORT) {
         if (input.empty()) {
             set_status("export directory required");
             return;
         }
-        e = ws_->export_snapshot(profile_, input);
+        e = adv_->export_snapshot(profile_, input);
         if (e.ok()) {
             status_ = "exported profile " + to_decimal(profile_) + " to " + input;
             mode_ = TUI_BROWSE;
@@ -377,7 +299,7 @@ void TuiModel::submit_prompt() {
             set_status("import directory required");
             return;
         }
-        e = ws_->import_snapshot(profile_, input);
+        e = adv_->import_snapshot(profile_, input);
         if (e.ok()) {
             status_ = "imported draft from " + input;
             mode_ = TUI_BROWSE;
@@ -408,46 +330,51 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
         return;
     }
     if (mode_ == TUI_CONFIRM_WRITE) {
-        if (is_yes(key)) {
+        if (tui_is_yes(key)) {
             confirm_write(timestamp);
         } else if (key.kind == TuiKey::DOWN || (key.kind == TuiKey::CHAR && key.ch == 'j')) {
             ++confirm_scroll_; // render_confirm keeps it in range
         } else if (key.kind == TuiKey::UP || (key.kind == TuiKey::CHAR && key.ch == 'k')) {
             if (confirm_scroll_ > 0) --confirm_scroll_;
-        } else if (is_no(key)) {
+        } else if (tui_is_no(key)) {
             mode_ = TUI_BROWSE;
             set_status("write cancelled");
         }
         return;
     }
     if (mode_ == TUI_CONFIRM_RELOAD) {
-        if (is_yes(key)) {
+        if (tui_is_yes(key)) {
             Error e = ws_->reload_profile(profile_);
-            if (e.ok()) e = ws_->reload_settings();
+            if (e.ok() && adv_) e = adv_->reload_settings();
             if (!e.ok()) set_error(e);
             else set_status("reloaded from disk; pending edits discarded");
             mode_ = TUI_BROWSE;
-        } else if (is_no(key)) {
+        } else if (tui_is_no(key)) {
             mode_ = TUI_BROWSE;
             set_status("reload cancelled");
         }
         return;
     }
     if (mode_ == TUI_CONFIRM_UNLOCK) {
-        if (is_yes(key)) {
+        if (tui_is_yes(key)) {
             Error e = ws_->clear_write_lock();
             if (!e.ok()) set_error(e);
             else set_status("write lock cleared; press w to write again");
             mode_ = TUI_BROWSE;
-        } else if (is_no(key)) {
+        } else if (tui_is_no(key)) {
             mode_ = TUI_BROWSE;
             set_status("write lock kept");
         }
         return;
     }
+    if (mode_ == TUI_CONFIRM_EJECT) {
+        if (tui_is_yes(key)) eject();
+        else if (tui_is_no(key)) mode_ = TUI_BROWSE;
+        return;
+    }
     if (mode_ == TUI_CONFIRM_QUIT) {
-        if (is_yes(key)) quit_ = true;
-        else if (is_no(key)) mode_ = TUI_BROWSE;
+        if (tui_is_yes(key)) quit_ = true;
+        else if (tui_is_no(key)) mode_ = TUI_BROWSE;
         return;
     }
     if (mode_ == TUI_PROMPT) {
@@ -456,10 +383,8 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
             set_status("cancelled");
         } else if (key.kind == TuiKey::ENTER) {
             submit_prompt();
-        } else if (key.kind == TuiKey::BACKSPACE) {
-            if (!prompt_input_.empty()) prompt_input_.erase(prompt_input_.size() - 1);
-        } else if (key.kind == TuiKey::CHAR && key.ch >= 32 && key.ch < 127) {
-            if (prompt_input_.size() < 512) prompt_input_.push_back(key.ch);
+        } else {
+            tui_edit_text(key, &prompt_input_);
         }
         return;
     }
@@ -469,17 +394,15 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
         if (key.kind == TuiKey::ESC) {
             mode_ = TUI_BROWSE;
             set_status("cancelled");
-        } else if (key.kind == TuiKey::UP || (key.kind == TuiKey::CHAR && key.ch == 'k')) {
-            if (preset_selected_ > 0) --preset_selected_;
-        } else if (key.kind == TuiKey::DOWN || (key.kind == TuiKey::CHAR && key.ch == 'j')) {
-            if (preset_selected_ + 1 < static_cast<int>(count)) ++preset_selected_;
+        } else if (tui_move(key, true, static_cast<int>(count), &preset_selected_)) {
+            return;
         } else if (key.kind == TuiKey::ENTER) {
             if (profile_readonly()) {
                 set_status("profile 0 is factory read-only");
                 mode_ = TUI_BROWSE;
                 return;
             }
-            Error e = ws_->apply_preset(profile_, presets[preset_selected_].id);
+            Error e = adv_->apply_preset(profile_, presets[preset_selected_].id);
             if (!e.ok()) {
                 set_error(e);
             } else {
@@ -494,10 +417,8 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
         if (key.kind == TuiKey::ESC) {
             mode_ = TUI_BROWSE;
             set_status("cancelled");
-        } else if (key.kind == TuiKey::UP || (key.kind == TuiKey::CHAR && key.ch == 'k')) {
-            if (backup_selected_ > 0) --backup_selected_;
-        } else if (key.kind == TuiKey::DOWN || (key.kind == TuiKey::CHAR && key.ch == 'j')) {
-            if (backup_selected_ + 1 < static_cast<int>(backup_entries_.size())) ++backup_selected_;
+        } else if (tui_move(key, true, static_cast<int>(backup_entries_.size()), &backup_selected_)) {
+            return;
         } else if (key.kind == TuiKey::ENTER) {
             if (profile_readonly()) {
                 set_status("profile 0 is factory read-only");
@@ -522,111 +443,106 @@ void TuiModel::handle_key(const TuiKey &key, const std::string &timestamp) {
         if (key.kind == TuiKey::ESC) {
             mode_ = TUI_BROWSE;
             set_status("cancelled");
-        } else if (key.kind == TuiKey::UP) {
-            if (picker_selected_ > 0) --picker_selected_;
-        } else if (key.kind == TuiKey::DOWN) {
-            if (picker_selected_ + 1 < static_cast<int>(picker_results_.size())) ++picker_selected_;
         } else if (key.kind == TuiKey::ENTER) {
             assign_picker_action();
-        } else if (key.kind == TuiKey::BACKSPACE) {
-            if (!query_.empty()) query_.erase(query_.size() - 1);
-            picker_selected_ = 0;
-            update_picker_results();
-        } else if (key.kind == TuiKey::CHAR && key.ch >= 32 && key.ch < 127) {
-            query_.push_back(key.ch);
-            picker_selected_ = 0;
+        } else if (!tui_move(key, false, static_cast<int>(picker_results_.size()), &picker_selected_) &&
+                   tui_edit_text(key, &query_)) {
             update_picker_results();
         }
         return;
     }
 
     // Browse mode.
-    if (key.kind == TuiKey::UP || (key.kind == TuiKey::CHAR && key.ch == 'k')) {
-        move_selection(-1);
-    } else if (key.kind == TuiKey::DOWN || (key.kind == TuiKey::CHAR && key.ch == 'j')) {
-        move_selection(1);
-    } else if (key.kind == TuiKey::LEFT || (key.kind == TuiKey::CHAR && key.ch == 'p')) {
-        switch_profile(-1);
-    } else if (key.kind == TuiKey::RIGHT || (key.kind == TuiKey::CHAR && key.ch == 'P')) {
-        switch_profile(1);
-    } else if (key.kind == TuiKey::TAB || (key.kind == TuiKey::CHAR && key.ch == 'l')) {
-        cycle_layer(1);
-    } else if (key.kind == TuiKey::CHAR && key.ch >= '1' && key.ch <= '5') {
-        layer_ = key.ch - '1';
-        set_status("layer " + layer_name(layer_));
-    } else if (key.kind == TuiKey::ENTER) {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else open_picker();
-    } else if (key.kind == TuiKey::CHAR && (key.ch == 'x' || key.ch == 'd')) {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else {
-            Error e = ws_->disable_binding(profile_, layer_, selected_position());
-            if (!e.ok()) set_error(e);
-            else set_status("disabled " + selected_position());
+    if (tui_move(key, true, static_cast<int>(positions_.size()), &selected_)) return;
+    switch (key.kind) {
+    case TuiKey::LEFT: switch_profile(-1); return;
+    case TuiKey::RIGHT: switch_profile(1); return;
+    case TuiKey::TAB: select_layer((layer_ + 1) % ws_->layer_count()); return;
+    case TuiKey::ESC: set_status("press ? for help, q to quit"); return;
+    case TuiKey::ENTER: browse_command('\r'); return;
+    case TuiKey::CHAR: browse_command(key.ch); return;
+    default: return;
+    }
+}
+
+void TuiModel::browse_command(char c) {
+    if (profile_readonly() && std::strchr("\rxdtmMiurEIf", c)) {
+        set_status("profile 0 is factory read-only");
+        return;
+    }
+    if (!adv_ && std::strchr("iEIcg", c)) {
+        set_status("only for the Advantage 360 here; other models: layout and pedal files only");
+        return;
+    }
+    const std::string position = selected_position();
+    switch (c) {
+    case 'p': switch_profile(-1); break;
+    case 'P': switch_profile(1); break;
+    case 'l': select_layer((layer_ + 1) % ws_->layer_count()); break;
+    case '1': case '2': case '3': case '4': case '5': select_layer(c - '1'); break;
+    case '\r': open_picker(); break;
+    case 'd':
+        finish_edit(ws_->reset_binding(profile_, layer_, position), "reset " + position + " to its default");
+        break;
+    case 'x':
+        finish_edit(ws_->disable_key(profile_, layer_, position),
+                    "disabled " + position + "; it does nothing now");
+        break;
+    case 'u': finish_edit(ws_->undo(profile_), "undo"); break;
+    case 'r': finish_edit(ws_->redo(profile_), "redo"); break;
+    case 'w': start_write(); break;
+    case 'v': mode_ = TUI_ISSUES; break;
+    case '?': mode_ = TUI_HELP; break;
+    case 't': open_prompt(TUI_PROMPT_TAPHOLD, "Tap-and-hold for " + position + ": tap hold ms"); break;
+    case 'm': open_prompt(TUI_PROMPT_MACRO, "Macro: trigger cotrigger(- none) tokens..."); break;
+    case 'M':
+        open_prompt(TUI_PROMPT_REMOVE_MACRO, "Remove macro: trigger [cotrigger]");
+        prompt_input_ = position;
+        if (adv_) {
+            const std::vector<Adv360Macro> macros = adv_->layout(profile_).macros_on(layer_, position);
+            if (!macros.empty() && macros[0].has_cotrigger) prompt_input_ += " " + macros[0].cotrigger;
         }
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'u') {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else {
-            Error e = ws_->undo(profile_);
-            if (!e.ok()) set_error(e);
-            else set_status("undo");
-        }
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'r') {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else {
-            Error e = ws_->redo(profile_);
-            if (!e.ok()) set_error(e);
-            else set_status("redo");
-        }
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'w') {
-        start_write();
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'v') {
-        mode_ = TUI_ISSUES;
-    } else if (key.kind == TuiKey::CHAR && key.ch == '?') {
-        mode_ = TUI_HELP;
-    } else if (key.kind == TuiKey::CHAR && key.ch == 't') {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else open_prompt(TUI_PROMPT_TAPHOLD, "Tap-and-hold for " + selected_position() + ": tap hold ms");
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'm') {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else open_prompt(TUI_PROMPT_MACRO, "Macro: trigger cotrigger(- none) tokens...");
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'i') {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else open_prompt(TUI_PROMPT_LED, "LED: indicator(1..6) func [r,g,b]");
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'L') {
-        start_unlock();
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'g') {
+        break;
+    case 'i': open_prompt(TUI_PROMPT_LED, "LED: indicator(1..6) func [r,g,b]"); break;
+    case 'L': start_unlock(); break;
+    case 'g':
         set_status("settings.txt is read-only; on the keyboard: SmartSet + 1-9 = profile, "
                    "SmartSet + Right Ctrl + L = lock");
-    } else if (key.kind == TuiKey::CHAR && key.ch == '/') {
-        open_prompt(TUI_PROMPT_JUMP, "Jump to position token");
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'c') {
+        break;
+    case '/': open_prompt(TUI_PROMPT_JUMP, "Jump to position token"); break;
+    case 'c':
         preset_selected_ = 0;
         mode_ = TUI_PRESET;
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'b') {
+        break;
+    case 'b':
         backup_entries_ = ws_->list_backups();
         if (backup_entries_.empty()) {
             set_status("no backups");
-        } else {
-            std::reverse(backup_entries_.begin(), backup_entries_.end()); // newest first
-            backup_selected_ = 0;
-            backup_scroll_ = 0;
-            mode_ = TUI_BACKUP;
+            break;
         }
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'E') {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else open_prompt(TUI_PROMPT_EXPORT, "Export profile snapshot to directory");
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'I') {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else open_prompt(TUI_PROMPT_IMPORT, "Import profile snapshot from directory");
-    } else if (key.kind == TuiKey::CHAR && key.ch == 'f') {
-        if (profile_readonly()) set_status("profile 0 is factory read-only");
-        else mode_ = TUI_CONFIRM_RELOAD;
-    } else if (key.kind == TuiKey::CHAR && (key.ch == 'q' || key.ch == 'Q')) {
-        if (ws_->has_unsaved()) mode_ = TUI_CONFIRM_QUIT;
-        else quit_ = true;
-    } else if (key.kind == TuiKey::ESC) {
-        set_status("press ? for help, q to quit");
+        std::reverse(backup_entries_.begin(), backup_entries_.end()); // newest first
+        backup_selected_ = 0;
+        backup_scroll_ = 0;
+        mode_ = TUI_BACKUP;
+        break;
+    case 'E': open_prompt(TUI_PROMPT_EXPORT, "Export profile snapshot to directory"); break;
+    case 'I': open_prompt(TUI_PROMPT_IMPORT, "Import profile snapshot from directory"); break;
+    case 'f':
+        ask(TUI_CONFIRM_RELOAD, "Discard pending edits for profile " + to_decimal(profile_) +
+                                    ", then reload from disk?");
+        break;
+    case 'e':
+        ask(TUI_CONFIRM_EJECT, "Eject " + ws_->device_root() + " and quit?" +
+                                   (ws_->has_unsaved() ? " Edits not written yet are lost." : ""));
+        break;
+    case 'q': case 'Q':
+        if (ws_->has_unsaved()) {
+            ask(TUI_CONFIRM_QUIT, "Quit and lose the edits that are not written to the keyboard yet?");
+        } else {
+            quit_ = true;
+        }
+        break;
+    default: break;
     }
 }
 
@@ -640,13 +556,9 @@ std::vector<std::string> TuiModel::render_lines(int rows, int cols) const {
     case TUI_PRESET: return render_preset(rows, cols);
     case TUI_BACKUP: return render_backup(rows, cols);
     case TUI_CONFIRM_RELOAD:
-        return render_question(std::vector<std::string>(1, "Discard pending edits for profile " +
-                                   to_decimal(profile_) + ", then reload from disk?"),
-                               rows, cols);
-    case TUI_CONFIRM_UNLOCK: return render_question(lock_info_, rows, cols);
-    case TUI_CONFIRM_QUIT:
-        return render_question(std::vector<std::string>(1, "Quit and lose the edits that are not "
-                                   "written to the keyboard yet?"), rows, cols);
+    case TUI_CONFIRM_UNLOCK:
+    case TUI_CONFIRM_EJECT:
+    case TUI_CONFIRM_QUIT: return render_question(rows, cols);
     default: return render_browse(rows, cols);
     }
 }
@@ -656,46 +568,32 @@ std::vector<std::string> TuiModel::render_browse(int rows, int cols) const {
     if (rows < 6) rows = 6;
     ValidationReport report;
     if (!profile_readonly()) report = ws_->validation(profile_);
-    std::string head = "kscfg  profile " + to_decimal(profile_) + "/9  layer " +
-                       layer_name(layer_) + "  [" +
+    std::string head = "kscfg  profile " + to_decimal(profile_) + "/" +
+                       to_decimal(ws_->last_profile()) + "  layer " +
+                       ws_->layer_label(layer_) + "  [" +
                        (profile_readonly() ? "factory read-only" :
                         (ws_->profile_dirty(profile_) ? "dirty" : "clean")) +
                        "]  E" + to_decimal(report.count(SEV_ERROR)) + " W" +
                        to_decimal(report.count(SEV_WARNING));
-    out.push_back(clip_line(head, cols));
-    out.push_back(clip_line("source: " + ws_->device_root(), cols));
+    out.push_back(tui_clip(head, cols));
+    out.push_back(tui_clip(ws_->descriptor().display_name + ": " + ws_->device_root(), cols));
     const int body_rows = rows - 4;
-    scroll_to(selected_, body_rows, &scroll_);
-    for (int row = 0; row < body_rows; ++row) {
-        const int idx = scroll_ + row;
-        if (idx >= static_cast<int>(positions_.size())) {
-            out.push_back("");
-            continue;
-        }
-        const std::string &pos = positions_[static_cast<size_t>(idx)];
-        const std::string custom = entry_summary_at(idx);
-        std::string line;
-        line += (idx == selected_) ? "> " : "  ";
-        line += pos;
-        while (line.size() < 8) line += ' ';
-        if (!custom.empty()) {
-            line += "custom  " + custom;
-        } else {
-            line += "default " + default_summary_at(idx);
-        }
-        out.push_back(clip_line(line, cols));
+    std::vector<std::string> keys;
+    for (size_t i = 0; i < positions_.size(); ++i) {
+        bool custom = false;
+        const std::string text = ws_->describe(profile_, layer_, positions_[i], &custom);
+        std::string line = positions_[i];
+        while (line.size() < 6) line += ' ';
+        keys.push_back(line + (custom ? " custom  " : " default ") + text);
     }
-    const std::string sel_pos = selected_position();
-    const std::string custom = entry_summary_at(selected_);
-    std::string detail = "selected " + sel_pos + "  current: " +
-                         (custom.empty() ? ("default " + default_summary_at(selected_)) : custom) +
-                         "  default: " + default_summary_at(selected_);
-    out.push_back(clip_line(detail, cols));
+    tui_list(keys, selected_, body_rows, cols, &scroll_, &out);
+    out.push_back(tui_clip("selected " + selected_position() + "  now: " +
+                               ws_->describe(profile_, layer_, selected_position(), 0) + "  default: " +
+                               ws_->describe(0, layer_, selected_position(), 0), cols));
     std::string status_line = status_;
     if (status_line.empty()) status_line = "ready";
-    out.push_back(clip_line(status_line +
-                            " | j/k move  p/P profile  Tab layer  1-5  Enter assign  x disable  "
-                            "u/r undo/redo  t m i g  c presets  b backups  ? help  q quit",
+    out.push_back(tui_clip(status_line +
+                            " | Enter assign  d default  x disable  w write  e eject  ? help",
                             cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
@@ -704,27 +602,19 @@ std::vector<std::string> TuiModel::render_browse(int rows, int cols) const {
 std::vector<std::string> TuiModel::render_picker(int rows, int cols) const {
     std::vector<std::string> out;
     if (rows < 5) rows = 5;
-    out.push_back(clip_line("Assign action to [" + selected_position() + "] on " +
-                            layer_name(layer_) + " (profile " + to_decimal(profile_) + ")", cols));
-    out.push_back(clip_line("Search: " + query_ + "_", cols));
+    out.push_back(tui_clip("Assign action to [" + selected_position() + "] on " +
+                            ws_->layer_label(layer_) + " (profile " + to_decimal(profile_) + ")", cols));
+    out.push_back(tui_clip("Search: " + query_ + "_", cols));
     const int body_rows = rows - 4;
-    scroll_to(picker_selected_, body_rows, &picker_scroll_);
-    for (int row = 0; row < body_rows; ++row) {
-        const int idx = picker_scroll_ + row;
-        if (idx >= static_cast<int>(picker_results_.size())) {
-            out.push_back("");
-            continue;
-        }
-        const Adv360ActionDef *a = picker_results_[static_cast<size_t>(idx)];
-        std::string line = (idx == picker_selected_) ? "> " : "  ";
-        line += a->token;
-        while (line.size() < 10) line += ' ';
-        line += " ";
-        line += a->description;
-        out.push_back(clip_line(line, cols));
+    std::vector<std::string> items;
+    for (size_t i = 0; i < picker_results_.size(); ++i) {
+        std::string line = picker_results_[i].token;
+        while (line.size() < 8) line += ' ';
+        items.push_back(line + " " + picker_results_[i].label);
     }
-    out.push_back(clip_line(status_, cols));
-    out.push_back(clip_line("type search  Up/Down select  Enter assign  Backspace delete  Esc cancel",
+    tui_list(items, picker_selected_, body_rows, cols, &picker_scroll_, &out);
+    out.push_back(tui_clip(status_, cols));
+    out.push_back(tui_clip("type search  Up/Down select  Enter assign  Backspace delete  Esc cancel",
                             cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
@@ -734,7 +624,7 @@ std::vector<std::string> TuiModel::render_confirm(int rows, int cols) const {
     std::vector<std::string> out;
     const bool roomy = rows >= 8; // short terminals drop the hints, never the question
     const std::vector<FileDiffPreview> previews = ws_->preview(profile_);
-    out.push_back(clip_line("Review write plan for profile " + to_decimal(profile_) +
+    out.push_back(tui_clip("Review write plan for profile " + to_decimal(profile_) +
                             "  changed lines: " + to_decimal(ws_->changed_line_count(profile_)) +
                             "  files: " + to_decimal(static_cast<int>(previews.size())), cols));
     std::vector<std::string> diff;
@@ -753,18 +643,19 @@ std::vector<std::string> TuiModel::render_confirm(int rows, int cols) const {
     if (confirm_scroll_ < 0) confirm_scroll_ = 0;
     const int end = std::min(total, confirm_scroll_ + visible);
     for (int i = confirm_scroll_; i < end; ++i) {
-        out.push_back(clip_line(diff[static_cast<size_t>(i)], cols));
+        out.push_back(tui_clip(diff[static_cast<size_t>(i)], cols));
     }
-    out.push_back(clip_line(total <= visible ? std::string("end of diff") :
+    out.push_back(tui_clip(total <= visible ? std::string("end of diff") :
                             "diff " + to_decimal(confirm_scroll_ + 1) + "-" + to_decimal(end) + " of " +
                             to_decimal(total) + ", " + to_decimal(total - end) +
                             " more below (j/k scroll)", cols));
     if (roomy) {
-        out.push_back(clip_line("Backup path: " + ws_->app_data_dir() + "/backups/<timestamp>", cols));
-        out.push_back(clip_line(adv360_smartset_descriptor().reload_instruction, cols));
+        out.push_back(tui_clip("Backup path: " + ws_->app_data_dir() + "/backups/<timestamp>", cols));
+        const std::string note = ws_->write_note();
+        out.push_back(tui_clip(note.empty() ? ws_->descriptor().reload_instruction : note, cols));
     }
-    out.push_back(clip_line("Eject/unmount v-Drive after write, reload, re-open to verify. Apply? [y/N]", cols));
-    out.push_back(clip_line(status_, cols));
+    out.push_back(tui_clip("Eject/unmount v-Drive after write, reload, re-open to verify. Apply? [y/N]", cols));
+    out.push_back(tui_clip(status_, cols));
     return out;
 }
 
@@ -772,7 +663,7 @@ std::vector<std::string> TuiModel::render_issues(int rows, int cols) const {
     std::vector<std::string> out;
     if (rows < 5) rows = 5;
     ValidationReport r = ws_->validation(profile_);
-    out.push_back(clip_line("Validation for profile " + to_decimal(profile_) + ": E" +
+    out.push_back(tui_clip("Validation for profile " + to_decimal(profile_) + ": E" +
                             to_decimal(r.count(SEV_ERROR)) + " W" +
                             to_decimal(r.count(SEV_WARNING)), cols));
     if (r.issues.empty()) out.push_back("No issues.");
@@ -783,46 +674,49 @@ std::vector<std::string> TuiModel::render_issues(int rows, int cols) const {
         std::string line = sev + " " + is.code;
         if (is.line > 0) line += " line " + to_decimal(is.line);
         line += ": " + is.message;
-        out.push_back(clip_line(line, cols));
+        out.push_back(tui_clip(line, cols));
     }
-    out.push_back(clip_line("Esc/Enter back", cols));
+    out.push_back(tui_clip("Esc/Enter back", cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
 }
 
 std::vector<std::string> TuiModel::render_help(int rows, int cols) const {
+    static const char *kHelp[] = {
+        "kscfg TUI help (Esc closes; * = Advantage 360 only)",
+        "  Up/Down or j/k     select key",
+        "  Left/Right or p/P  profile (0 is the read-only factory layout *)",
+        "  Tab or l, 1..5     next layer, or that layer",
+        "  /                  jump to position token",
+        "  Enter              search and assign action",
+        "  d                  default: remove the remap or tap-and-hold",
+        "  x                  disable: the key does nothing",
+        "  t                  tap-and-hold (tap hold ms)",
+        "  m / M              set / remove a macro (or the actions of a pedal)",
+        "  i                  LED editor (indicator func [r,g,b]) *",
+        "  g                  global settings (read-only; keyboard shortcuts) *",
+        "  c                  presets (layouts, Mac/Linux thumb keys) as draft *",
+        "  E / I              export / import snapshot (draft) *",
+        "  b                  backups list; Enter restores as draft",
+        "  u / r              undo / redo",
+        "  v                  show validation issues",
+        "  w                  review diff and write (y/N confirm)",
+        "  e                  eject the v-Drive, needed after a write",
+        "  f                  reload from disk (discard pending edits)",
+        "  L                  clear lock left by an interrupted write",
+        "  q                  quit"};
     std::vector<std::string> out;
-    out.push_back(clip_line("kscfg TUI help", cols));
-    out.push_back(clip_line("  Up/Down or j/k     select key", cols));
-    out.push_back(clip_line("  Left/Right or p/P  profile 0(factory read-only)..9", cols));
-    out.push_back(clip_line("  Tab or l, 1..5     cycle/select layer", cols));
-    out.push_back(clip_line("  Enter              search and assign action", cols));
-    out.push_back(clip_line("  x or d             disable selected binding (* marker)", cols));
-    out.push_back(clip_line("  t                  tap-and-hold editor (tap hold ms)", cols));
-    out.push_back(clip_line("  m                  macro editor (trigger cotrigger tokens...)", cols));
-    out.push_back(clip_line("  i                  LED editor (indicator func [r,g,b])", cols));
-    out.push_back(clip_line("  g                  global settings (read-only; keyboard shortcuts)", cols));
-    out.push_back(clip_line("  /                  jump to position token", cols));
-    out.push_back(clip_line("  c                  presets (layouts, Mac/Linux thumb keys) as draft", cols));
-    out.push_back(clip_line("  b                  backups list; Enter restores as draft", cols));
-    out.push_back(clip_line("  E / I              export / import snapshot (draft)", cols));
-    out.push_back(clip_line("  u / r              undo / redo layout or LED edit", cols));
-    out.push_back(clip_line("  w                  review diff and write (y/N confirm)", cols));
-    out.push_back(clip_line("  f                  reload from disk (discard pending edits)", cols));
-    out.push_back(clip_line("  v                  show validation issues", cols));
-    out.push_back(clip_line("  L                  clear lock left by an interrupted write", cols));
-    out.push_back(clip_line("  ?                  this help; Esc back", cols));
-    out.push_back(clip_line("  q                  quit", cols));
+    for (size_t i = 0; i < sizeof(kHelp) / sizeof(kHelp[0]); ++i) out.push_back(tui_clip(kHelp[i], cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
 }
 
 std::vector<std::string> TuiModel::render_prompt(int rows, int cols) const {
     std::vector<std::string> out;
-    out.push_back(clip_line(prompt_title_, cols));
-    out.push_back(clip_line("> " + prompt_input_ + "_", cols));
-    out.push_back(clip_line(status_, cols));
-    out.push_back(clip_line("Enter confirm  Backspace delete  Esc cancel", cols));
+    out.push_back(tui_clip(prompt_title_, cols));
+    out.push_back(tui_clip("> " + prompt_input_ + "_", cols));
+    out.push_back(tui_clip(status_, cols));
+    out.push_back(tui_clip("Enter confirm  Backspace delete  Esc cancel", cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
 }
@@ -831,7 +725,7 @@ std::vector<std::string> TuiModel::render_preset(int rows, int cols) const {
     std::vector<std::string> out;
     size_t count = 0;
     const Adv360PresetDef *presets = adv360_presets(&count);
-    out.push_back(clip_line("Apply preset draft to profile " + to_decimal(profile_) +
+    out.push_back(tui_clip("Apply preset draft to profile " + to_decimal(profile_) +
                             " base layer (w to review/write)", cols));
     for (size_t i = 0; i < count; ++i) {
         std::string line = (static_cast<int>(i) == preset_selected_) ? "> " : "  ";
@@ -840,60 +734,31 @@ std::vector<std::string> TuiModel::render_preset(int rows, int cols) const {
         line += presets[i].label;
         line += "  - ";
         line += presets[i].description;
-        out.push_back(clip_line(line, cols));
+        out.push_back(tui_clip(line, cols));
     }
-    out.push_back(clip_line("Up/Down select  Enter apply draft  Esc cancel", cols));
+    out.push_back(tui_clip("Up/Down select  Enter apply draft  Esc cancel", cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
 }
 
 std::vector<std::string> TuiModel::render_backup(int rows, int cols) const {
     std::vector<std::string> out;
-    out.push_back(clip_line("Backups for profile " + to_decimal(profile_) +
+    out.push_back(tui_clip("Backups for profile " + to_decimal(profile_) +
                             " (Enter restores as draft)", cols));
     const int visible = rows > 4 ? rows - 3 : 1;
-    scroll_to(backup_selected_, visible, &backup_scroll_);
-    const int count = static_cast<int>(backup_entries_.size());
-    for (int i = backup_scroll_; i < count && i < backup_scroll_ + visible; ++i) {
-        out.push_back(clip_line((i == backup_selected_ ? "> " : "  ") +
-                                backup_entries_[static_cast<size_t>(i)], cols));
-    }
-    out.push_back(clip_line(status_, cols));
-    out.push_back(clip_line("Up/Down select  Enter restore draft  Esc cancel", cols));
+    tui_list(backup_entries_, backup_selected_, visible, cols, &backup_scroll_, &out);
+    out.push_back(tui_clip(status_, cols));
+    out.push_back(tui_clip("Up/Down select  Enter restore draft  Esc cancel", cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
 }
 
-std::vector<std::string> TuiModel::render_question(const std::vector<std::string> &text, int rows,
-                                                   int cols) const {
+std::vector<std::string> TuiModel::render_question(int rows, int cols) const {
     std::vector<std::string> out;
-    for (size_t i = 0; i < text.size(); ++i) out.push_back(clip_line(text[i], cols));
-    out.push_back(clip_line("Continue? [y/N]", cols));
+    for (size_t i = 0; i < question_.size(); ++i) out.push_back(tui_clip(question_[i], cols));
+    out.push_back(tui_clip("Continue? [y/N]", cols));
     if (static_cast<int>(out.size()) > rows) out.resize(static_cast<size_t>(rows));
     return out;
-}
-
-// Official app finds the v-Drive by its ADV360 label; prefer those, keep the folder fallback.
-static bool volume_labelled_adv360(const VolumeInfo &v) {
-    const DeviceDescriptor *d = find_descriptor_by_label(v.label);
-    return d != 0 && d->id == "adv360-smartset";
-}
-
-bool tui_find_source(FileSystem &fs, std::vector<VolumeInfo> volumes, std::string *source) {
-    std::stable_partition(volumes.begin(), volumes.end(), volume_labelled_adv360);
-    for (size_t i = 0; i < volumes.size(); ++i) {
-        std::string base = volumes[i].path;
-        if (!base.empty() && base[base.size() - 1] != '\\' && base[base.size() - 1] != '/') {
-            base += "/";
-        }
-        bool exists = false;
-        bool is_dir = false;
-        if (!fs.stat(base + "settings/settings.txt", &exists, &is_dir).ok() || !exists) continue;
-        if (!fs.stat(base + "layouts", &exists, &is_dir).ok() || !exists || !is_dir) continue;
-        *source = base;
-        return true;
-    }
-    return false;
 }
 
 } // namespace kinesis

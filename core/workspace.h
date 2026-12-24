@@ -5,38 +5,31 @@
 #include <string>
 #include <vector>
 
+#include "adv360_catalog.h"
 #include "adv360_layout.h"
 #include "adv360_led.h"
 #include "adv360_settings.h"
-#include "adv360_validate.h"
-#include "diff.h"
-#include "error.h"
 #include "session.h"
-#include "transaction.h"
+#include "smartset.h"
 
 namespace kinesis {
 
-struct FileDiffPreview {
-    std::string rel_path;
-    int changed_lines;
-    std::vector<DiffLine> rows;
-    FileDiffPreview() : changed_lines(0) {}
-};
-
-// High-level Adv360 SmartSet editing workspace. CLI, TUI, and GUI are thin clients of this
+// Advantage 360 SmartSet editing workspace. CLI, TUI, and GUI are thin clients of this
 // type: it owns loading, edit sessions, validation, diffs, and the write transaction.
-class Adv360Workspace {
+class Adv360Workspace : public SmartSetWorkspace {
 public:
     Adv360Workspace();
 
     static Error open(FileSystem *fs, const std::string &device_root,
                       const std::string &app_data_dir, Adv360Workspace *out);
 
-    FileSystem *filesystem() const { return fs_; }
-    const std::string &device_root() const { return root_; }
-    const std::string &app_data_dir() const { return app_; }
-    // Owner action after an interrupted write (see clear_write_lock in transaction.h).
-    Error clear_write_lock() { return kinesis::clear_write_lock(fs_, app_); }
+    const DeviceDescriptor &descriptor() const { return adv360_smartset_descriptor(); }
+    int first_profile() const { return 1; }
+    int last_profile() const { return ADV360_PROFILE_COUNT; }
+    int layer_count() const { return ADV360_LAYER_COUNT; }
+    std::string layer_label(int layer) const;
+    std::vector<std::string> positions(int layer) const;
+    std::string describe(int profile, int layer, const std::string &position, bool *custom) const;
 
     const Adv360Settings &settings() const { return settings_; }
     int active_profile() const { return settings_.active_profile(); }
@@ -59,9 +52,9 @@ public:
                       const std::string &tap, int ms, const std::string &hold);
     Error set_macro(int profile, int layer, const std::string &trigger,
                     const std::string &cotrigger, const std::vector<std::string> &tokens);
-    Error disable_binding(int profile, int layer, const std::string &position);
-    Error disable_macro(int profile, int layer, const std::string &trigger,
-                        const std::string &cotrigger);
+    Error reset_binding(int profile, int layer, const std::string &position);
+    Error reset_macro(int profile, int layer, const std::string &trigger,
+                      const std::string &cotrigger);
     Error set_led(int profile, int indicator, const std::string &func, bool has_rgb,
                   int r, int g, int b);
     // One step per user action, layout and lighting together.
@@ -70,17 +63,13 @@ public:
     Error apply_preset(int profile, const std::string &preset_id);
     Error reload_profile(int profile);
     Error reload_settings();
-    std::vector<std::string> list_backups() const;
     Error restore_backup(int profile, const std::string &backup_name);
     Error export_snapshot(int profile, const std::string &dest_dir) const;
     Error import_snapshot(int profile, const std::string &src_dir);
 
     bool profile_dirty(int profile) const;
-    bool has_unsaved() const; // any profile
     ValidationReport validation(int profile) const;
     std::vector<FileChange> plan(int profile) const;
-    int changed_line_count(int profile) const;
-    std::vector<FileDiffPreview> preview(int profile) const;
 
     // Checks disk vs loaded bases for every file that has pending changes.
     Error check_conflicts(int profile) const;
@@ -113,12 +102,10 @@ private:
         ProfileState() : loaded(false), layout_exists(false), led_on_disk(false) {}
     };
 
-    FileSystem *fs_;
-    std::string root_;
-    std::string app_;
     Adv360Settings settings_; // read-only, as in the official app
     mutable std::vector<ProfileState> profiles_;
 
+    std::vector<ActionChoice> actions() const;
     ProfileState *state(int profile);
     const ProfileState *state(int profile) const;
     static bool has_led(const ProfileState &st);

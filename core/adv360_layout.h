@@ -78,6 +78,7 @@ public:
     // Effective (last enabled) remap/tap-hold binding for a position within a layer.
     bool find_effective_binding(int layer, const std::string &position,
                                 size_t *line_index) const;
+    std::vector<Adv360Macro> macros_on(int layer, const std::string &trigger) const; // enabled ones
 
     // Editing operations. On success the in-memory document is updated; untouched lines keep
     // their exact bytes and EOL.
@@ -86,8 +87,9 @@ public:
                       int ms, const std::string &hold);
     Error set_macro(int layer, const std::string &trigger, const std::string &cotrigger,
                     const std::vector<std::string> &tokens);
-    Error disable_binding(int layer, const std::string &position);
-    Error disable_macro(int layer, const std::string &trigger, const std::string &cotrigger);
+    // Back to the default: every line for the key becomes a '*' comment, so its text survives.
+    Error reset_binding(int layer, const std::string &position);
+    Error reset_macro(int layer, const std::string &trigger, const std::string &cotrigger);
 
     // Diagnostics helpers.
     int enabled_macro_count(int layer) const;
@@ -103,7 +105,7 @@ private:
     // Enabled bindings (or macros) for a key in a layer, in file order; the last one is in effect.
     std::vector<size_t> active_lines(int layer, bool macros, const std::string &key,
                                      const std::string &cotrigger) const;
-    void disable_lines(const std::vector<size_t> &indexes);
+    void comment_out(const std::vector<size_t> &indexes);
     bool find_layer_header(int layer, size_t *header_index) const;
 };
 
@@ -118,6 +120,7 @@ bool adv360_is_macro_special_token(const std::string &token);
 std::string adv360_format_remap(const std::string &position, const std::string &action);
 std::string adv360_format_taphold(const std::string &position, const std::string &tap,
                                   int ms, const std::string &hold);
+std::string adv360_entry_text(const Adv360Entry &e); // the line as written, "" for other kinds
 std::string adv360_format_macro(const std::string &trigger,
                                 const std::string &cotrigger,
                                 const std::vector<std::string> &tokens);

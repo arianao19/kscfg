@@ -36,7 +36,7 @@
 #include "presets.h"
 #include "workspace.h"
 #include "zmk_edit.h"
-#include "zmk_studio.h"
+#include "zmk_link.h"
 
 using namespace kinesis;
 
@@ -118,8 +118,7 @@ struct GuiState {
     int selected;
     std::string app_data;
     std::vector<std::string> positions;
-    std::vector<const Adv360ActionDef *> filtered_actions;
-    std::vector<std::string> legacy_actions;
+    std::vector<ActionChoice> actions; // as listed in action_browser
 
     Fl_Window *window;
     Fl_Input *source;
@@ -148,22 +147,15 @@ std::string fmt_int(int v) {
     return oss.str();
 }
 
-std::string entry_text(const Adv360Entry &e) {
-    if (e.kind == ADV360_ENTRY_REMAP) {
-        return "[" + e.position + "]>[" + e.action + "]";
-    }
-    if (e.kind == ADV360_ENTRY_TAPHOLD) {
-        return "[" + e.taphold.position + "]>[" + e.taphold.tap + "][t&h" +
-               fmt_int(e.taphold.ms) + "][" + e.taphold.hold + "]";
-    }
-    if (e.kind == ADV360_ENTRY_MACRO) {
-        std::string out;
-        if (e.macro.has_cotrigger) out += "{" + e.macro.cotrigger + "}";
-        out += "{" + e.macro.trigger + "}>";
-        for (size_t i = 0; i < e.macro.tokens.size(); ++i) out += "{" + e.macro.tokens[i] + "}";
-        return out;
-    }
-    return "";
+// The open workspace; also valid before the first Open (no files, Advantage 360 catalog).
+SmartSetWorkspace &cur(GuiState *g) {
+    return g->legacy ? static_cast<SmartSetWorkspace &>(g->lws) : g->ws;
+}
+
+Error reload_from_disk(GuiState *g) {
+    Error e = cur(g).reload_profile(g->profile);
+    if (e.ok() && !g->legacy) e = g->ws.reload_settings();
+    return e;
 }
 
 bool profile_readonly(const GuiState *g) { return !g->legacy && g->profile == 0; }
@@ -311,60 +303,23 @@ private:
 
 void refresh_list(GuiState *g);
 
-void close_cb(Fl_Widget *w, void *data) {
-    *static_cast<bool *>(data) = false;
-    if (w && w->window()) w->window()->hide();
-}
+void eject(GuiState *g);
 
-void reload_cb(Fl_Widget *w, void *data) {
-    *static_cast<bool *>(data) = true;
-    if (w && w->window()) w->window()->hide();
-}
-
-bool show_post_write_verified(GuiState *g, const std::vector<FileChange> &plan,
-                              const TransactionResult &res) {
+void show_post_write_verified(GuiState *g, const TransactionResult &res) {
     std::ostringstream msg;
     msg << "Verified: " << res.written.size() << " file(s) written, read back and byte-checked.\n";
     for (size_t i = 0; i < res.written.size(); ++i) msg << "  - " << res.written[i] << "\n";
-    if (res.written.empty()) {
-        for (size_t i = 0; i < plan.size(); ++i) msg << "  - " << plan[i].rel_path << "\n";
+    msg << "Backup: " << res.backup_dir << "\n\n"
+        << cur(g).descriptor().reload_instruction;
+    const int choice = fl_choice("%s", "Close", "Eject", "Reload from disk", msg.str().c_str());
+    if (choice == 1) eject(g);
+    if (choice != 2) return;
+    const Error e = reload_from_disk(g);
+    if (!e.ok()) show_error(g, e);
+    else {
+        refresh_list(g);
+        set_status(g, "reloaded from disk after verified write");
     }
-    msg << "Backup: " << res.backup_dir << "\n"
-        << (g && g->legacy ? g->lws.descriptor().reload_instruction
-                           : adv360_smartset_descriptor().reload_instruction) << "\n"
-        << "Safe eject: close files, eject/unmount the v-Drive, then press the device reload hotkey. "
-           "Use Reload to re-read disk and verify.";
-
-    Fl_Window *win = new Fl_Window(600, 270, "Post-write verification");
-    Fl_Box *box = new Fl_Box(20, 18, 560, 176);
-    box->align(FL_ALIGN_WRAP | FL_ALIGN_LEFT | FL_ALIGN_INSIDE);
-    box->copy_label(msg.str().c_str());
-    bool reload = false;
-    Fl_Button *reload_btn = new Fl_Button(320, 218, 130, 30, "Reload from disk");
-    reload_btn->callback(reload_cb, &reload);
-    Fl_Button *close_btn = new Fl_Button(460, 218, 110, 30, "Close");
-    close_btn->callback(close_cb, &reload);
-    win->end();
-    win->set_modal();
-    win->show();
-    while (win->shown()) Fl::wait();
-    delete win;
-    if (reload && g) {
-        Error re = g->legacy ? g->lws.reload_profile(g->profile) : g->ws.reload_profile(g->profile);
-        if (re.ok() && !g->legacy) re = g->ws.reload_settings();
-        if (!re.ok()) show_error(g, re);
-        else {
-            refresh_list(g);
-            set_status(g, "reloaded from disk after verified write");
-        }
-    }
-    return reload;
-}
-
-std::string default_or_uncertain(int layer, const std::string &pos) {
-    std::string def;
-    if (adv360_default_action(layer, pos, &def)) return def;
-    return "(uncertain)";
 }
 
 // Label shown on a key: the current custom binding, else the official/documented default.
@@ -390,39 +345,7 @@ std::string key_label(GuiState *g, const FamilyKeyDef &k, bool *custom, bool *ed
     return k.default_action[fl];
 }
 
-void rebuild_positions(GuiState *g) {
-    g->positions.clear();
-    if (!g->legacy) {
-        size_t count = 0;
-        const Adv360PositionDef *defs = adv360_positions(&count);
-        for (size_t i = 0; i < count; ++i) {
-            if (defs[i].programmable) g->positions.push_back(defs[i].token);
-        }
-        return;
-    }
-    const int fl = fam_layer(g);
-    for (int i = 0; i < g->family->key_count; ++i) {
-        const FamilyKeyDef &k = g->family->keys[i];
-        if ((k.editable_mask & (1u << fl)) && k.position[fl][0] != '\0') {
-            g->positions.push_back(k.position[fl]);
-        }
-    }
-}
-
-// Text after the position name in the key list and the detail line.
-std::string key_text(GuiState *g, const std::string &pos, bool *custom) {
-    *custom = false;
-    if (g->legacy) {
-        const FamilyKeyDef *k = family_find_key(*g->family, fam_layer(g), pos);
-        return k ? g->lws.describe_key(g->profile, g->layer, *k, custom) : "";
-    }
-    if (profile_readonly(g)) return default_or_uncertain(g->layer, pos);
-    const Adv360Layout &layout = g->ws.layout(g->profile);
-    size_t idx = 0;
-    if (!layout.find_effective_binding(g->layer, pos, &idx)) return default_or_uncertain(g->layer, pos);
-    *custom = true;
-    return entry_text(layout.line(idx).entry);
-}
+void rebuild_positions(GuiState *g) { g->positions = cur(g).positions(g->layer); }
 
 // Selected key position, or 0 when nothing valid is selected.
 const std::string *selected_pos(const GuiState *g) {
@@ -464,10 +387,9 @@ void refresh_detail(GuiState *g) {
         return;
     }
     std::string line = "position " + *pos + "  layer " +
-                       (g->legacy ? g->lws.layer_label(g->layer)
-                                  : std::string(adv360_layer_token(g->layer))) + "  ";
+                       cur(g).layer_label(g->layer) + "  ";
     bool custom = false;
-    const std::string text = key_text(g, *pos, &custom);
+    const std::string text = cur(g).describe(g->profile, g->layer, *pos, &custom);
     if (custom) line += "custom " + text;
     else if (profile_readonly(g)) line += "factory default " + text + " (read-only)";
     else line += "default " + (text.empty() ? "(not documented)" : text);
@@ -482,7 +404,7 @@ void refresh_list(GuiState *g) {
         std::string line = pos;
         while (line.size() < 8) line += ' ';
         bool custom = false;
-        const std::string text = key_text(g, pos, &custom);
+        const std::string text = cur(g).describe(g->profile, g->layer, pos, &custom);
         line += (custom ? "  custom  " : "  default ") + text;
         g->keys->add(line.c_str());
     }
@@ -507,45 +429,19 @@ void select_position(GuiState *g, int index) {
 
 void refresh_actions(GuiState *g) {
     g->action_browser->clear();
-    g->filtered_actions.clear();
-    g->legacy_actions.clear();
-    const std::string query = ascii_lower(ascii_trim(g->action_search->value() ? g->action_search->value() : ""));
-    if (g->legacy) {
-        for (int i = 0; i < g->family->action_count; ++i) {
-            const FamilyActionDef &a = g->family->actions[i];
-            if ((a.flags & FAMILY_ACTION_WRITABLE) == 0 || (a.flags & FAMILY_ACTION_HIDDEN)) continue;
-            const std::string hay = ascii_lower(std::string(a.token) + " " + a.label + " " + a.group);
-            if (!query.empty() && hay.find(query) == std::string::npos) continue;
-            g->legacy_actions.push_back(a.token);
-            std::string line = a.token;
-            while (line.size() < 9) line += ' ';
-            line += "  ";
-            line += a.label;
-            g->action_browser->add(line.c_str());
-        }
-        if (!g->legacy_actions.empty()) g->action_browser->select(1);
-        return;
-    }
-    size_t count = 0;
-    const Adv360ActionDef *actions = adv360_actions(&count);
-    for (size_t i = 0; i < count; ++i) {
-        const Adv360ActionDef &a = actions[i];
-        const std::string hay = ascii_lower(std::string(a.token) + " " + a.description + " " + a.group);
-        if (!query.empty() && hay.find(query) == std::string::npos) continue;
-        g->filtered_actions.push_back(&a);
-        std::string line = a.token;
+    g->actions = cur(g).find_actions(g->action_search->value() ? g->action_search->value() : "");
+    for (size_t i = 0; i < g->actions.size(); ++i) {
+        std::string line = g->actions[i].token;
         while (line.size() < 9) line += ' ';
-        line += "  ";
-        line += a.description;
-        g->action_browser->add(line.c_str());
+        g->action_browser->add((line + "  " + g->actions[i].label).c_str());
     }
-    if (!g->filtered_actions.empty()) g->action_browser->select(1);
+    if (!g->actions.empty()) g->action_browser->select(1);
 }
 
 void load_current_profile(GuiState *g) {
     if (!g->opened) return;
     if (g->profile > 0) {
-        Error e = g->legacy ? g->lws.load_profile(g->profile) : g->ws.load_profile(g->profile);
+        Error e = cur(g).load_profile(g->profile);
         if (!e.ok()) {
             show_error(g, e);
             return;
@@ -553,8 +449,7 @@ void load_current_profile(GuiState *g) {
     }
     refresh_list(g);
     set_status(g, "loaded profile " + fmt_int(g->profile) + " layer " +
-                     (g->legacy ? g->lws.layer_label(g->layer)
-                                : std::string(adv360_layer_token(g->layer))));
+                     cur(g).layer_label(g->layer));
 }
 
 // Model choice entries: 0 = Auto, then device_descriptors() order.
@@ -564,31 +459,6 @@ const DeviceDescriptor *chosen_model(GuiState *g) {
     size_t count = 0;
     const DeviceDescriptor *all = device_descriptors(&count);
     return (static_cast<size_t>(v - 1) < count) ? &all[v - 1] : 0;
-}
-
-// Folder layout alone cannot tell Freestyle Pro/Edge/Edge RGB/TKO apart, so the volume label
-// (as the official apps use it) or the Model choice decides; otherwise ask.
-const DeviceDescriptor *detect_model(GuiState *g, const std::string &path, std::string *why) {
-    const DeviceDescriptor *d = chosen_model(g);
-    if (d) return d;
-    std::string trimmed = path;
-    while (trimmed.size() > 1 && (trimmed[trimmed.size() - 1] == '/' || trimmed[trimmed.size() - 1] == '\\')) {
-        trimmed.erase(trimmed.size() - 1);
-    }
-    const size_t cut = trimmed.find_last_of("/\\");
-    d = find_descriptor_by_label(cut == std::string::npos ? trimmed : trimmed.substr(cut + 1));
-    if (d) return d;
-    const std::string base = with_slash(path);
-    if (file_exists(g, base + "settings/settings.txt")) return find_descriptor_by_id("adv360-smartset");
-    if (file_exists(g, base + "active/pedals.txt")) return find_descriptor_by_id("savant-elite2");
-    if (file_exists(g, base + "active/state.txt")) return find_descriptor_by_id("advantage2");
-    if (file_exists(g, base + "settings/kbd_settings.txt")) {
-        *why = "This looks like a Freestyle Pro/Edge/Edge RGB or TKO v-Drive. Choose the model "
-               "in the Model list, then Open again.";
-    } else {
-        *why = "No SmartSet v-Drive files found in this folder.";
-    }
-    return 0;
 }
 
 void setup_mode_controls(GuiState *g) {
@@ -621,7 +491,7 @@ int profile_choice_index(const GuiState *g, int profile) {
 
 // True when no draft would be lost, or the user agrees to lose it.
 bool may_discard_drafts(GuiState *g, const char *action) {
-    if (!g->opened || !(g->legacy ? g->lws.has_unsaved() : g->ws.has_unsaved())) return true;
+    if (!g->opened || !(cur(g).has_unsaved())) return true;
     return fl_choice("Some edits are not written to the keyboard yet. %s and lose them?",
                      "Keep editing", "Discard edits", 0, action) == 1;
 }
@@ -629,12 +499,14 @@ bool may_discard_drafts(GuiState *g, const char *action) {
 // `known` is the model when the caller already identified it (Scan, by volume label).
 void gui_open(GuiState *g, const std::string &path, const DeviceDescriptor *known) {
     if (!may_discard_drafts(g, "Open")) return;
-    std::string why;
-    const DeviceDescriptor *d = known ? known : detect_model(g, path, &why);
+    const DeviceDescriptor *d = known ? known : chosen_model(g);
     if (!d) {
-        set_status(g, why);
-        fl_message("%s", why.c_str());
-        return;
+        const Error e = identify_smartset(&g->fs, path, &d);
+        if (!e.ok()) {
+            set_status(g, e.message);
+            fl_message("%s", e.message.c_str());
+            return;
+        }
     }
     if (d->dialect == "adv360") {
         Adv360Workspace ws;
@@ -686,16 +558,6 @@ void cb_open(Fl_Widget *, void *data) {
     gui_open(g, path, 0);
 }
 
-// Official app finds the v-Drive by its ADV360 label; prefer those, keep the folder fallback.
-static bool volume_labelled_adv360(const VolumeInfo &v) {
-    const DeviceDescriptor *d = find_descriptor_by_label(v.label);
-    return d != 0 && d->id == "adv360-smartset";
-}
-
-static bool volume_labelled_kinesis(const VolumeInfo &v) {
-    return find_descriptor_by_label(v.label) != 0;
-}
-
 void cb_scan(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     std::vector<VolumeInfo> volumes;
@@ -704,25 +566,12 @@ void cb_scan(Fl_Widget *, void *data) {
         show_error(g, e);
         return;
     }
-    // Known SmartSet labels first (Advantage 360 before the others), then unlabelled folders.
-    std::stable_partition(volumes.begin(), volumes.end(), volume_labelled_kinesis);
-    std::stable_partition(volumes.begin(), volumes.end(), volume_labelled_adv360);
-    for (size_t i = 0; i < volumes.size(); ++i) {
-        const std::string base = with_slash(volumes[i].path);
-        const DeviceDescriptor *d = find_descriptor_by_label(volumes[i].label);
-        bool ok = false;
-        if (d && d->dialect != "adv360") {
-            ok = file_exists(g, base + d->settings_folder + "/" + d->settings_file);
-        } else {
-            bool exists = false;
-            bool is_dir = false;
-            ok = file_exists(g, base + "settings/settings.txt") &&
-                 g->fs.stat(base + "layouts", &exists, &is_dir).ok() && exists && is_dir;
-        }
-        if (!ok) continue;
-        g->source->value(base.c_str());
-        if (d && g->model_choice) g->model_choice->value(0); // the label decides, not an old choice
-        gui_open(g, base, d);
+    std::string path;
+    const DeviceDescriptor *d = 0;
+    if (find_smartset_volume(&g->fs, volumes, &path, &d)) {
+        g->source->value(path.c_str());
+        g->model_choice->value(0); // the volume decides, not an old choice
+        gui_open(g, path, d);
         return;
     }
     const std::string msg = "No SmartSet v-Drive detected. " +
@@ -731,6 +580,27 @@ void cb_scan(Fl_Widget *, void *data) {
     set_status(g, msg);
     fl_message("%s", msg.c_str());
 }
+
+void eject(GuiState *g) {
+    if (!g->opened) {
+        set_status(g, "open a v-Drive first");
+        return;
+    }
+    if (!may_discard_drafts(g, "Eject")) return;
+    const Error e = platform_eject_volume(cur(g).device_root());
+    if (!e.ok()) {
+        set_status(g, "error: " + e.message);
+        fl_alert("%s\n\n%s", e.message.c_str(), e.detail.c_str());
+        return;
+    }
+    g->opened = false;
+    refresh_list(g);
+    refresh_detail(g);
+    g->canvas->redraw();
+    set_status(g, "ejected. " + cur(g).descriptor().reload_instruction);
+}
+
+void cb_eject(Fl_Widget *, void *data) { eject(static_cast<GuiState *>(data)); }
 
 void cb_about(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
@@ -925,12 +795,10 @@ void cb_zmk(Fl_Widget *, void *data) {
         fl_alert("%s", msg.c_str());
         return;
     }
-    const bool use_ble = path.compare(0, 4, "ble:") == 0;
-    PlatformSerialTransport serial;
-    BleTransport ble;
-    Error e = use_ble ? ble.open(path.substr(4)) : serial.open(path);
+    ZmkLink link;
+    Error e = link.open(path);
     if (!e.ok()) { ZmkEditor::alert(e); return; }
-    ZmkRpc rpc(use_ble ? static_cast<ZmkTransport *>(&ble) : &serial);
+    ZmkRpc &rpc = link.rpc();
     ZmkDeviceInfo info;
     e = rpc.get_device_info(&info);
     if (!e.ok()) {
@@ -997,8 +865,7 @@ void cb_layer(Fl_Widget *, void *data) {
         g->selected = 0;
     }
     refresh_list(g);
-    set_status(g, "layer " + (g->legacy ? g->lws.layer_label(g->layer)
-                                        : std::string(adv360_layer_token(g->layer))));
+    set_status(g, "layer " + cur(g).layer_label(g->layer));
 }
 
 void cb_select_key(Fl_Widget *, void *data) {
@@ -1029,15 +896,8 @@ void cb_action_search(Fl_Widget *, void *data) {
 void cb_action_select(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     const int idx = g->action_browser->value() - 1;
-    if (g->legacy) {
-        if (idx >= 0 && idx < static_cast<int>(g->legacy_actions.size())) {
-            g->action->value(g->legacy_actions[static_cast<size_t>(idx)].c_str());
-        }
-        return;
-    }
-    if (idx >= 0 && idx < static_cast<int>(g->filtered_actions.size())) {
-        g->action->value(g->filtered_actions[static_cast<size_t>(idx)]->token);
-    }
+    if (idx < 0 || idx >= static_cast<int>(g->actions.size())) return;
+    g->action->value(g->actions[static_cast<size_t>(idx)].token.c_str());
 }
 
 void cb_assign(Fl_Widget *, void *data) {
@@ -1045,14 +905,7 @@ void cb_assign(Fl_Widget *, void *data) {
     if (!can_edit(g, true)) return;
     const std::string token = ascii_trim(g->action->value() ? g->action->value() : "");
     const std::string &pos = *selected_pos(g);
-    Error e;
-    if (g->legacy && g->lws.is_pedal_device()) {
-        e = g->lws.set_pedal(pos, std::vector<std::string>(1, token));
-    } else if (g->legacy) {
-        e = g->lws.set_remap(g->profile, g->layer, pos, token);
-    } else {
-        e = g->ws.set_remap(g->profile, g->layer, pos, token);
-    }
+    Error e = cur(g).set_remap(g->profile, g->layer, pos, token);
     if (!e.ok()) {
         show_error(g, e);
         return;
@@ -1062,31 +915,27 @@ void cb_assign(Fl_Widget *, void *data) {
     set_status(g, "assigned " + pos + " -> " + token);
 }
 
-void cb_disable(Fl_Widget *, void *data) {
-    GuiState *g = static_cast<GuiState *>(data);
-    if (!can_edit(g, true)) return;
-    const std::string &pos = *selected_pos(g);
-    Error e;
-    if (g->legacy && g->lws.is_pedal_device()) {
-        e = g->lws.set_pedal(pos, std::vector<std::string>()); // official: "[pedal]>" = unassigned
-    } else if (g->legacy) {
-        e = g->lws.reset_binding(g->profile, g->layer, pos);
-        if (e.code == ERR_NOT_FOUND) e = g->lws.reset_macro(g->profile, g->layer, pos);
-    } else {
-        e = g->ws.disable_binding(g->profile, g->layer, pos);
-    }
+void finish_key_edit(GuiState *g, const Error &e, const std::string &done) {
     if (!e.ok()) {
         show_error(g, e);
         return;
     }
     refresh_list(g);
-    if (g->legacy && g->lws.is_pedal_device()) {
-        set_status(g, "reset " + pos + " (pedal unassigned)");
-    } else if (g->legacy) {
-        set_status(g, "reset " + pos + " (its line removed, key back to default)");
-    } else {
-        set_status(g, "reset " + pos + " (custom line kept with '*', key back to default)");
-    }
+    set_status(g, done);
+}
+
+void cb_reset(Fl_Widget *, void *data) {
+    GuiState *g = static_cast<GuiState *>(data);
+    if (!can_edit(g, true)) return;
+    const std::string pos = *selected_pos(g);
+    finish_key_edit(g, cur(g).reset_binding(g->profile, g->layer, pos), "reset " + pos + " to its default");
+}
+
+void cb_disable(Fl_Widget *, void *data) {
+    GuiState *g = static_cast<GuiState *>(data);
+    if (!can_edit(g, true)) return;
+    const std::string pos = *selected_pos(g);
+    finish_key_edit(g, cur(g).disable_key(g->profile, g->layer, pos), "disabled " + pos + "; it does nothing now");
 }
 
 void cb_taphold(Fl_Widget *, void *data) {
@@ -1110,10 +959,8 @@ void cb_taphold(Fl_Widget *, void *data) {
         return;
     }
     const std::string &pos = *selected_pos(g);
-    Error e = g->legacy ? g->lws.set_taphold(g->profile, g->layer, pos, ascii_trim(vals[0]), ms,
-                                             ascii_trim(vals[1]))
-                        : g->ws.set_taphold(g->profile, g->layer, pos, ascii_trim(vals[0]), ms,
-                                            ascii_trim(vals[1]));
+    Error e = cur(g).set_taphold(g->profile, g->layer, pos, ascii_trim(vals[0]), ms,
+                                 ascii_trim(vals[1]));
     if (!e.ok()) { show_error(g, e); return; }
     const Adv360ActionDef *ta = g->legacy ? 0 : adv360_find_action(ascii_trim(vals[0]));
     const Adv360ActionDef *ha = g->legacy ? 0 : adv360_find_action(ascii_trim(vals[1]));
@@ -1131,7 +978,7 @@ void cb_taphold(Fl_Widget *, void *data) {
 
 void cb_macro(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
-    const bool pedal = g->legacy && g->lws.is_pedal_device();
+    const bool pedal = cur(g).is_pedal_device();
     if (!can_edit(g, pedal)) return;
     if (pedal) {
         // Savant Elite2: several actions / press-release strokes on one pedal (official
@@ -1166,19 +1013,26 @@ void cb_macro(Fl_Widget *, void *data) {
         fl_alert("macro needs at least one token");
         return;
     }
-    Error e;
-    if (g->legacy) {
-        if (!ascii_trim(vals[1]).empty()) {
-            fl_alert("co-triggers are kept when loaded but not created here for this model yet");
-            return;
-        }
-        e = g->lws.set_macro(g->profile, g->layer, ascii_trim(vals[0]), tokens);
-    } else {
-        e = g->ws.set_macro(g->profile, g->layer, ascii_trim(vals[0]), ascii_trim(vals[1]), tokens);
+    finish_key_edit(g, cur(g).set_macro(g->profile, g->layer, ascii_trim(vals[0]), ascii_trim(vals[1]), tokens),
+                    "macro saved as draft");
+}
+
+void cb_remove_macro(Fl_Widget *, void *data) {
+    GuiState *g = static_cast<GuiState *>(data);
+    const bool pedal = cur(g).is_pedal_device();
+    if (!can_edit(g, pedal)) return;
+    const std::string *sel = selected_pos(g);
+    std::vector<std::string> init(1, sel ? *sel : std::string());
+    if (!g->legacy && sel) {
+        const std::vector<Adv360Macro> macros = g->ws.layout(g->profile).macros_on(g->layer, *sel);
+        if (!macros.empty()) init.push_back(macros[0].cotrigger);
     }
-    if (!e.ok()) { show_error(g, e); return; }
-    refresh_list(g);
-    set_status(g, "macro saved as draft");
+    const char *labels[] = {"Trigger", "Co-trigger (empty = none)"};
+    FormDialog dlg("Remove macro", 2, labels, init);
+    std::vector<std::string> vals;
+    if (!dlg.show(&vals)) return;
+    finish_key_edit(g, cur(g).reset_macro(g->profile, g->layer, ascii_trim(vals[0]), ascii_trim(vals[1])),
+                    "macro on " + ascii_trim(vals[0]) + " removed as draft");
 }
 
 // Features that exist only for the Advantage 360 here; legacy files they would touch stay
@@ -1262,7 +1116,7 @@ void cb_presets(Fl_Widget *, void *data) {
 void cb_backups(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     if (!can_edit(g, false)) return;
-    std::vector<std::string> backups = g->legacy ? g->lws.list_backups() : g->ws.list_backups();
+    std::vector<std::string> backups = cur(g).list_backups();
     if (backups.empty()) {
         fl_message("No backups found.");
         return;
@@ -1281,8 +1135,7 @@ void cb_backups(Fl_Widget *, void *data) {
     if (!dlg.show(&vals)) return;
     std::string name = ascii_trim(vals[0]);
     if (name.empty()) name = backups[backups.size() - 1];
-    Error e = g->legacy ? g->lws.restore_backup(g->profile, name)
-                        : g->ws.restore_backup(g->profile, name);
+    Error e = cur(g).restore_backup(g->profile, name);
     if (!e.ok()) { show_error(g, e); return; }
     refresh_list(g);
     set_status(g, "backup restored as draft; review with Write");
@@ -1321,9 +1174,7 @@ void cb_import(Fl_Widget *, void *data) {
 
 void undo_or_redo(GuiState *g, bool undo) {
     if (!can_edit(g, false)) return;
-    Error e;
-    if (g->legacy) e = undo ? g->lws.undo(g->profile) : g->lws.redo(g->profile);
-    else e = undo ? g->ws.undo(g->profile) : g->ws.redo(g->profile);
+    Error e = undo ? cur(g).undo(g->profile) : cur(g).redo(g->profile);
     if (!e.ok()) {
         set_status(g, e.message);
         return;
@@ -1347,7 +1198,7 @@ std::string issue_text(const ValidationIssue &is) {
 void cb_validate(Fl_Widget *, void *data) {
     GuiState *g = static_cast<GuiState *>(data);
     if (!g->opened) return;
-    ValidationReport r = g->legacy ? g->lws.validation(g->profile) : g->ws.validation(g->profile);
+    ValidationReport r = cur(g).validation(g->profile);
     std::ostringstream oss;
     oss << "profile " << g->profile << ": errors=" << r.count(SEV_ERROR)
         << " warnings=" << r.count(SEV_WARNING);
@@ -1368,12 +1219,12 @@ void cb_write(Fl_Widget *, void *data) {
         set_status(g, "profile 0 is factory read-only");
         return;
     }
-    if (g->legacy ? !g->lws.profile_dirty(g->profile) : !g->ws.profile_dirty(g->profile)) {
+    if (!cur(g).profile_dirty(g->profile)) {
         set_status(g, "no pending changes");
         fl_message("%s", "No pending changes. Edit a binding or LED, or restore/import first; nothing was written.");
         return;
     }
-    ValidationReport r = g->legacy ? g->lws.validation(g->profile) : g->ws.validation(g->profile);
+    ValidationReport r = cur(g).validation(g->profile);
     if (r.has_errors()) {
         std::ostringstream oss;
         oss << "validation errors block write:";
@@ -1384,18 +1235,12 @@ void cb_write(Fl_Widget *, void *data) {
         fl_alert("%s", oss.str().c_str());
         return;
     }
-    std::vector<FileChange> plan = g->legacy ? g->lws.plan(g->profile) : g->ws.plan(g->profile);
+    std::vector<FileChange> plan = cur(g).plan(g->profile);
     std::ostringstream msg;
-    int changed = g->legacy ? g->lws.changed_line_count(g->profile)
-                            : g->ws.changed_line_count(g->profile);
+    int changed = cur(g).changed_line_count(g->profile);
     msg << "Write " << plan.size() << " file(s), " << changed << " changed line(s)?\n";
-    if (g->legacy) {
-        msg << g->lws.descriptor().display_name
-            << ": file format from the official SmartSet app; not yet tested on this "
-               "hardware by the community. Keep the backup until you have checked the keys.\n";
-    }
-    std::vector<FileDiffPreview> previews = g->legacy ? g->lws.preview(g->profile)
-                                                      : g->ws.preview(g->profile);
+    if (!cur(g).write_note().empty()) msg << cur(g).write_note() << "\n";
+    std::vector<FileDiffPreview> previews = cur(g).preview(g->profile);
     for (size_t i = 0; i < previews.size(); ++i) {
         msg << "--- " << previews[i].rel_path << " (" << previews[i].changed_lines << " changed)\n";
         int shown = 0;
@@ -1416,8 +1261,7 @@ void cb_write(Fl_Widget *, void *data) {
     }
     if (warnings > 5) msg << "  ... " << (warnings - 5) << " more (Validate shows all)\n";
     const std::string timestamp = platform_timestamp_now();
-    const std::string reload = g->legacy ? g->lws.descriptor().reload_instruction
-                                         : adv360_smartset_descriptor().reload_instruction;
+    const std::string reload = cur(g).descriptor().reload_instruction;
     msg << "Verified backup will be created first under:\n  "
         << g->app_data << "/backups/" << timestamp << "\n"
         << reload;
@@ -1426,8 +1270,7 @@ void cb_write(Fl_Widget *, void *data) {
     Error e;
     {
         GuiWriteProgress progress;
-        e = g->legacy ? g->lws.apply(g->profile, timestamp, &res, &progress)
-                      : g->ws.apply(g->profile, timestamp, &res, &progress);
+        e = cur(g).apply(g->profile, timestamp, &res, &progress);
     }
     if (!e.ok()) {
         if (e.code == ERR_CANCELLED) {
@@ -1440,9 +1283,7 @@ void cb_write(Fl_Widget *, void *data) {
             int choice = fl_choice("%s", "Keep draft", "Reload from disk", 0,
                                    "File changed on disk. Reload from disk and discard pending edits?");
             if (choice == 1) {
-                Error re = g->legacy ? g->lws.reload_profile(g->profile)
-                                     : g->ws.reload_profile(g->profile);
-                if (re.ok() && !g->legacy) re = g->ws.reload_settings();
+                Error re = reload_from_disk(g);
                 if (!re.ok()) show_error(g, re);
                 else set_status(g, "reloaded from disk");
                 refresh_list(g);
@@ -1466,14 +1307,22 @@ void cb_write(Fl_Widget *, void *data) {
         return;
     }
     refresh_list(g);
-    show_post_write_verified(g, plan, res);
     set_status(g, "written and verified; backup " + res.backup_dir + " - " + reload);
+    show_post_write_verified(g, res);
 }
 
 void cb_main_window(Fl_Widget *w, void *data) {
     // FLTK also calls this for Esc, which should only close dialogs.
     if (Fl::event() == FL_SHORTCUT && Fl::event_key() == FL_Escape) return;
     if (may_discard_drafts(static_cast<GuiState *>(data), "Quit")) w->hide();
+}
+
+Fl_Button *add_button(int x, int y, int w, const char *label, Fl_Callback *callback, GuiState *g,
+                      const char *tooltip = 0) {
+    Fl_Button *b = new Fl_Button(x, y, w, 26, label);
+    b->callback(callback, g);
+    b->tooltip(tooltip);
+    return b;
 }
 
 void auto_close_cb(void *) {
@@ -1535,7 +1384,7 @@ void KeyboardCanvas::draw() {
         // Advantage 360 pedal artwork sits at 454,340 in the official form (imgPedal).
         if (g->pedal_scaled) g->pedal_scaled->draw(ox + scaled(454, sc), oy + scaled(340, sc));
     }
-    const bool pedal_device = g->legacy && g->lws.is_pedal_device();
+    const bool pedal_device = cur(g).is_pedal_device();
     const int fl = fam_layer(g);
     const std::string sel = (g->selected >= 0 && g->selected < static_cast<int>(g->positions.size()))
                                 ? ascii_lower(g->positions[static_cast<size_t>(g->selected)])
@@ -1714,36 +1563,24 @@ int main(int argc, char **argv) {
     g.action = new Fl_Input(px, 360, 270, 24, "");
     g.action->value("");
 
-    Fl_Button *assign_btn = new Fl_Button(px, 392, 132, 26, "Assign");
-    assign_btn->callback(cb_assign, &g);
-    Fl_Button *disable_btn = new Fl_Button(px + 138, 392, 132, 26, "Reset key");
-    disable_btn->callback(cb_disable, &g);
-    disable_btn->tooltip("Turn the custom line into a '*' comment; the key returns to its default");
-
-    Fl_Button *tap_btn = new Fl_Button(px, 424, 132, 26, "Tap&&Hold");
-    tap_btn->callback(cb_taphold, &g);
-    Fl_Button *macro_btn = new Fl_Button(px + 138, 424, 132, 26, "Macro");
-    macro_btn->callback(cb_macro, &g);
-    Fl_Button *led_btn = new Fl_Button(px, 456, 132, 26, "LEDs");
-    led_btn->callback(cb_led, &g);
-    Fl_Button *set_btn = new Fl_Button(px + 138, 456, 132, 26, "Settings");
-    set_btn->callback(cb_settings, &g);
-    Fl_Button *pre_btn = new Fl_Button(px, 488, 132, 26, "Presets");
-    pre_btn->callback(cb_presets, &g);
-    Fl_Button *bak_btn = new Fl_Button(px + 138, 488, 132, 26, "Backups");
-    bak_btn->callback(cb_backups, &g);
-    Fl_Button *exp_btn = new Fl_Button(px, 520, 132, 26, "Export");
-    exp_btn->callback(cb_export, &g);
-    Fl_Button *imp_btn = new Fl_Button(px + 138, 520, 132, 26, "Import");
-    imp_btn->callback(cb_import, &g);
-    Fl_Button *undo_btn = new Fl_Button(px, 552, 132, 26, "Undo");
-    undo_btn->callback(cb_undo, &g);
-    Fl_Button *redo_btn = new Fl_Button(px + 138, 552, 132, 26, "Redo");
-    redo_btn->callback(cb_redo, &g);
-    Fl_Button *val_btn = new Fl_Button(px, 584, 132, 26, "Validate");
-    val_btn->callback(cb_validate, &g);
-    Fl_Button *write_btn = new Fl_Button(px + 138, 584, 132, 26, "Write (review)");
-    write_btn->callback(cb_write, &g);
+    const int rx = px + 138;
+    add_button(px, 392, 270, "Assign", cb_assign, &g, "Give the selected key the action above");
+    add_button(px, 424, 132, "Reset key", cb_reset, &g, "Back to the default");
+    add_button(rx, 424, 132, "Disable key", cb_disable, &g, "The key does nothing");
+    add_button(px, 456, 132, "Tap&&Hold", cb_taphold, &g);
+    add_button(rx, 456, 132, "LEDs", cb_led, &g);
+    add_button(px, 488, 132, "Macro", cb_macro, &g);
+    add_button(rx, 488, 132, "Remove macro", cb_remove_macro, &g);
+    Fl_Button *pre_btn = add_button(px, 520, 132, "Presets", cb_presets, &g);
+    add_button(rx, 520, 132, "Settings", cb_settings, &g);
+    Fl_Button *exp_btn = add_button(px, 552, 132, "Export", cb_export, &g);
+    Fl_Button *imp_btn = add_button(rx, 552, 132, "Import", cb_import, &g);
+    Fl_Button *undo_btn = add_button(px, 584, 132, "Undo", cb_undo, &g);
+    Fl_Button *redo_btn = add_button(rx, 584, 132, "Redo", cb_redo, &g);
+    Fl_Button *bak_btn = add_button(px, 616, 132, "Backups", cb_backups, &g);
+    Fl_Button *val_btn = add_button(rx, 616, 132, "Validate", cb_validate, &g);
+    Fl_Button *write_btn = add_button(px, 648, 132, "Write (review)", cb_write, &g);
+    add_button(rx, 648, 132, "Eject", cb_eject, &g, "Do this after a write, then reload on the keyboard");
     write_btn->shortcut(FL_CTRL + 's');
     val_btn->shortcut(FL_F + 5);
     open_btn->shortcut(FL_CTRL + 'o');

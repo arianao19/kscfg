@@ -5,41 +5,10 @@
 #include <string>
 #include <vector>
 
-#include "adv360_catalog.h"
-#include "platform/volume.h"
+#include "tui_screen.h"
 #include "workspace.h"
 
 namespace kinesis {
-
-struct TuiKey {
-    enum Kind {
-        CHAR = 0,
-        UP,
-        DOWN,
-        LEFT,
-        RIGHT,
-        ENTER,
-        ESC,
-        BACKSPACE,
-        TAB
-    };
-    Kind kind;
-    char ch;
-
-    TuiKey() : kind(CHAR), ch(0) {}
-    static TuiKey character(char c) {
-        TuiKey k;
-        k.kind = CHAR;
-        k.ch = c;
-        return k;
-    }
-    static TuiKey special(Kind kind) {
-        TuiKey k;
-        k.kind = kind;
-        k.ch = 0;
-        return k;
-    }
-};
 
 enum TuiMode {
     TUI_BROWSE = 0,
@@ -52,6 +21,7 @@ enum TuiMode {
     TUI_BACKUP,
     TUI_CONFIRM_RELOAD,
     TUI_CONFIRM_UNLOCK,
+    TUI_CONFIRM_EJECT,
     TUI_CONFIRM_QUIT
 };
 
@@ -59,47 +29,46 @@ enum TuiPromptKind {
     TUI_PROMPT_JUMP = 0,
     TUI_PROMPT_TAPHOLD,
     TUI_PROMPT_MACRO,
+    TUI_PROMPT_REMOVE_MACRO,
     TUI_PROMPT_LED,
     TUI_PROMPT_EXPORT,
     TUI_PROMPT_IMPORT
 };
 
-// Pure, headless-testable TUI state machine. Terminal wiring lives in app/tui_main*.cpp.
-class TuiModel {
+// Any SmartSet v-Drive. `adv` is the same workspace when it is an Advantage 360 (lighting, presets,
+// snapshots and the factory profile 0 exist only there), else 0.
+class TuiModel : public TuiScreen {
 public:
-    TuiModel(Adv360Workspace *ws, int initial_profile);
+    typedef Error (*EjectFn)(const std::string &path);
+    TuiModel(SmartSetWorkspace *ws, Adv360Workspace *adv, EjectFn eject_fn, int initial_profile);
 
     Error init();
     void handle_key(const TuiKey &key, const std::string &timestamp);
     std::vector<std::string> render_lines(int rows, int cols) const;
 
-    bool quit() const { return quit_; }
     int profile() const { return profile_; }
     int layer() const { return layer_; }
     int selected() const { return selected_; }
     TuiMode mode() const { return mode_; }
     TuiPromptKind prompt_kind() const { return prompt_kind_; }
     const std::string &prompt_input() const { return prompt_input_; }
-    const std::string &status() const { return status_; }
     std::string selected_position() const;
     bool profile_readonly() const { return profile_ == 0; }
-    Adv360Workspace *workspace() const { return ws_; }
 
 private:
-    Adv360Workspace *ws_;
+    SmartSetWorkspace *ws_;
+    Adv360Workspace *adv_;
+    EjectFn eject_;
     int profile_;
     int layer_;
     int selected_;
     mutable int scroll_;
     TuiMode mode_;
-    bool quit_;
-    std::string status_;
     std::vector<std::string> positions_;
-    std::vector<const Adv360ActionDef *> picker_results_;
+    std::vector<ActionChoice> picker_results_;
     std::string query_;
     int picker_selected_;
     mutable int picker_scroll_;
-    std::string backup_dir_;
     TuiPromptKind prompt_kind_;
     std::string prompt_input_;
     std::string prompt_title_;
@@ -108,14 +77,15 @@ private:
     int backup_selected_;
     mutable int backup_scroll_;
     mutable int confirm_scroll_;
-    std::vector<std::string> lock_info_;
+    std::vector<std::string> question_;
 
     void build_positions();
-    void set_status(const std::string &s) { status_ = s; }
-    void set_error(const Error &e);
     bool switch_profile(int delta);
-    void cycle_layer(int delta);
-    void move_selection(int delta);
+    void select_layer(int layer);
+    void ask(TuiMode mode, const std::string &question);
+    void eject();
+    void browse_command(char c);
+    void finish_edit(const Error &e, const std::string &done);
     void update_picker_results();
     void open_picker();
     void assign_picker_action();
@@ -124,8 +94,6 @@ private:
     void confirm_write(const std::string &timestamp);
     void open_prompt(TuiPromptKind kind, const std::string &title);
     void submit_prompt();
-    std::string entry_summary_at(int position_index) const;
-    std::string default_summary_at(int position_index) const;
     std::vector<std::string> render_browse(int rows, int cols) const;
     std::vector<std::string> render_picker(int rows, int cols) const;
     std::vector<std::string> render_confirm(int rows, int cols) const;
@@ -134,12 +102,8 @@ private:
     std::vector<std::string> render_prompt(int rows, int cols) const;
     std::vector<std::string> render_preset(int rows, int cols) const;
     std::vector<std::string> render_backup(int rows, int cols) const;
-    std::vector<std::string> render_question(const std::vector<std::string> &text, int rows,
-                                             int cols) const;
+    std::vector<std::string> render_question(int rows, int cols) const;
 };
-
-// First volume that looks like an Advantage 360 v-Drive, ADV360-labelled ones first.
-bool tui_find_source(FileSystem &fs, std::vector<VolumeInfo> volumes, std::string *source);
 
 } // namespace kinesis
 

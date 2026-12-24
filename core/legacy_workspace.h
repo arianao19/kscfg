@@ -9,17 +9,14 @@
 #include <string>
 #include <vector>
 
-#include "descriptor.h"
-#include "error.h"
 #include "family_catalog.h"
 #include "legacy_format.h"
 #include "session.h"
-#include "transaction.h"
-#include "workspace.h"
+#include "smartset.h"
 
 namespace kinesis {
 
-class LegacyWorkspace {
+class LegacyWorkspace : public SmartSetWorkspace {
 public:
     LegacyWorkspace();
 
@@ -31,9 +28,6 @@ public:
 
     const DeviceDescriptor &descriptor() const { return *desc_; }
     const FamilyDef &family() const { return *family_; }
-    const std::string &device_root() const { return root_; }
-    const std::string &app_data_dir() const { return app_; }
-    Error clear_write_lock() { return kinesis::clear_write_lock(fs_, app_); }
 
     bool is_pedal_device() const;
     int first_profile() const;
@@ -42,6 +36,8 @@ public:
     int layer_count() const;             // layers in one file (1 or 2)
     int family_layer(int layer) const;   // index into FamilyDef layers (Adv2 Dvorak offset)
     std::string layer_label(int layer) const;
+    std::vector<std::string> positions(int layer) const;
+    std::string describe(int profile, int layer, const std::string &position, bool *custom) const;
     std::string layout_rel_path(int profile) const;
     std::string read_only_note() const;  // what the official app also keeps read-only
 
@@ -58,26 +54,25 @@ public:
     Error set_remap(int profile, int layer, const std::string &position, const std::string &action);
     Error set_taphold(int profile, int layer, const std::string &position, const std::string &tap,
                       int ms, const std::string &hold);
+    // Macros with co-triggers are kept when loaded, but not created or removed here yet.
     Error set_macro(int profile, int layer, const std::string &trigger,
-                    const std::vector<std::string> &tokens);
-    // Remove the key's remap/tap-and-hold lines, or its macro without co-triggers, so the key
-    // falls back to its default. To disable a key, set_remap(..., "null") as the official app.
+                    const std::string &cotrigger, const std::vector<std::string> &tokens);
+    Error disable_key(int profile, int layer, const std::string &position);
+    // The lines go away, as in the official apps.
     Error reset_binding(int profile, int layer, const std::string &position);
-    Error reset_macro(int profile, int layer, const std::string &trigger);
+    Error reset_macro(int profile, int layer, const std::string &trigger,
+                      const std::string &cotrigger);
+    // On a pedal device the calls above lead here: one action, several, or none (unassigned).
     Error set_pedal(const std::string &pedal, const std::vector<std::string> &tokens);
     Error undo(int profile);
     Error redo(int profile);
     Error reload_profile(int profile);
 
-    std::vector<std::string> list_backups() const;
     Error restore_backup(int profile, const std::string &backup_name);
 
     bool profile_dirty(int profile) const;
-    bool has_unsaved() const; // any profile
     ValidationReport validation(int profile) const;
     std::vector<FileChange> plan(int profile) const;
-    std::vector<FileDiffPreview> preview(int profile) const;
-    int changed_line_count(int profile) const;
     Error check_conflicts(int profile) const;
     Error apply(int profile, const std::string &timestamp, TransactionResult *result,
                 ProgressObserver *observer = 0);
@@ -91,16 +86,14 @@ private:
         EditSession session;
         ProfileState() : loaded(false), exists(false) {}
     };
-    FileSystem *fs_;
     const DeviceDescriptor *desc_;
     const FamilyDef *family_;
-    std::string root_;
-    std::string app_;
     std::string adv2_file_; // active/<startup_file> for Advantage2
     bool dvorak_;
     int active_profile_;
     std::vector<ProfileState> profiles_;
 
+    std::vector<ActionChoice> actions() const;
     ProfileState *state(int profile);
     const ProfileState *state(int profile) const;
     void reparse(ProfileState *st, const std::string &bytes) const;

@@ -28,7 +28,7 @@ echo "[2] full draft/edit/write cycle on emulated v-Drive"
   --position q --tap q --ms 250 --hold lctr --yes >/dev/null
 "$cli" set-macro --source "$dev" --app-data "$app" --profile 1 --layer base \
   --trigger hk4 --tokens "x,y,s5" --yes >/dev/null
-"$cli" disable --source "$dev" --app-data "$app" --profile 1 --layer base \
+"$cli" reset --source "$dev" --app-data "$app" --profile 1 --layer base \
   --position q --yes >/dev/null
 "$cli" set-led --source "$dev" --app-data "$app" --profile 1 --indicator 1 \
   --func caps --rgb 9,8,7 --yes >/dev/null

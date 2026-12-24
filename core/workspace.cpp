@@ -4,8 +4,6 @@
 #include <algorithm>
 
 #include "adv360_catalog.h"
-#include "descriptor.h"
-#include "diff.h"
 #include "presets.h"
 
 namespace kinesis {
@@ -56,7 +54,7 @@ std::string comparable_path(const std::string &path) {
 } // namespace
 
 Adv360Workspace::Adv360Workspace()
-    : fs_(0), profiles_(static_cast<size_t>(ADV360_PROFILE_COUNT + 1)) {}
+    : profiles_(static_cast<size_t>(ADV360_PROFILE_COUNT + 1)) {}
 
 Error Adv360Workspace::open(FileSystem *fs, const std::string &device_root,
                             const std::string &app_data_dir, Adv360Workspace *out) {
@@ -97,6 +95,50 @@ Error Adv360Workspace::open(FileSystem *fs, const std::string &device_root,
     ws.profiles_.assign(static_cast<size_t>(ADV360_PROFILE_COUNT + 1), ProfileState());
     *out = ws;
     return Error();
+}
+
+std::string Adv360Workspace::layer_label(int layer) const {
+    return ascii_trim(adv360_layer_token(layer));
+}
+
+std::vector<std::string> Adv360Workspace::positions(int) const {
+    size_t count = 0;
+    const Adv360PositionDef *all = adv360_positions(&count);
+    std::vector<std::string> out;
+    for (size_t i = 0; i < count; ++i) if (all[i].programmable) out.push_back(all[i].token);
+    return out;
+}
+
+std::vector<ActionChoice> Adv360Workspace::actions() const {
+    size_t count = 0;
+    const Adv360ActionDef *all = adv360_actions(&count);
+    std::vector<ActionChoice> out(count);
+    for (size_t i = 0; i < count; ++i) {
+        out[i].token = all[i].token;
+        out[i].label = all[i].description;
+        out[i].group = all[i].group;
+    }
+    return out;
+}
+
+std::string Adv360Workspace::describe(int profile, int layer, const std::string &position,
+                                      bool *custom) const {
+    std::string text;
+    const ProfileState *st = state(profile);
+    if (st && st->loaded) {
+        size_t idx = 0;
+        if (st->layout.find_effective_binding(layer, position, &idx)) {
+            text = adv360_entry_text(st->layout.line(idx).entry);
+        }
+        const std::vector<Adv360Macro> macros = st->layout.macros_on(layer, position);
+        for (size_t i = 0; i < macros.size(); ++i) {
+            if (!text.empty()) text += " + ";
+            text += adv360_format_macro(macros[i].trigger, macros[i].cotrigger, macros[i].tokens);
+        }
+    }
+    if (custom) *custom = !text.empty();
+    if (text.empty() && !adv360_default_action(layer, position, &text)) text = "(uncertain)";
+    return text;
 }
 
 Adv360Workspace::ProfileState *Adv360Workspace::state(int profile) {
@@ -243,24 +285,24 @@ Error Adv360Workspace::set_macro(int profile, int layer, const std::string &trig
     return e;
 }
 
-Error Adv360Workspace::disable_binding(int profile, int layer,
-                                       const std::string &position) {
+Error Adv360Workspace::reset_binding(int profile, int layer,
+                                     const std::string &position) {
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
     Adv360Layout edited = st->layout;
-    e = edited.disable_binding(layer, position);
+    e = edited.reset_binding(layer, position);
     if (e.ok()) commit(st, edited.serialize(), st->led_session.current());
     return e;
 }
 
-Error Adv360Workspace::disable_macro(int profile, int layer, const std::string &trigger,
-                                     const std::string &cotrigger) {
+Error Adv360Workspace::reset_macro(int profile, int layer, const std::string &trigger,
+                                   const std::string &cotrigger) {
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     ProfileState *st = state(profile);
     Adv360Layout edited = st->layout;
-    e = edited.disable_macro(layer, trigger, cotrigger);
+    e = edited.reset_macro(layer, trigger, cotrigger);
     if (e.ok()) commit(st, edited.serialize(), st->led_session.current());
     return e;
 }
@@ -327,15 +369,6 @@ Error Adv360Workspace::reload_settings() {
     if (!e.ok()) return e;
     settings_ = Adv360Settings::parse(bytes);
     return Error();
-}
-
-std::vector<std::string> Adv360Workspace::list_backups() const {
-    std::vector<std::string> out;
-    std::vector<std::string> names;
-    if (!fs_->list_dir(join_path(app_, "backups"), &names).ok()) return out;
-    for (size_t i = 0; i < names.size(); ++i) out.push_back(names[i]);
-    std::sort(out.begin(), out.end());
-    return out;
 }
 
 Error Adv360Workspace::restore_backup(int profile, const std::string &backup_name) {
@@ -450,11 +483,6 @@ bool Adv360Workspace::profile_dirty(int profile) const {
     return st->layout_session.dirty() || st->led_session.dirty();
 }
 
-bool Adv360Workspace::has_unsaved() const {
-    for (int p = 1; p <= ADV360_PROFILE_COUNT; ++p) if (profile_dirty(p)) return true;
-    return false;
-}
-
 ValidationReport Adv360Workspace::validation(int profile) const {
     ValidationReport out;
     const ProfileState *st = state(profile);
@@ -484,28 +512,6 @@ std::vector<FileChange> Adv360Workspace::plan(int profile) const {
         }
     }
     return changes;
-}
-
-std::vector<FileDiffPreview> Adv360Workspace::preview(int profile) const {
-    const std::vector<FileChange> changes = plan(profile);
-    std::vector<FileDiffPreview> out;
-    for (size_t i = 0; i < changes.size(); ++i) {
-        FileDiffPreview p;
-        p.rel_path = changes[i].rel_path;
-        p.rows = diff_lines(changes[i].base_bytes, changes[i].new_bytes);
-        p.changed_lines = kinesis::changed_line_count(changes[i].base_bytes, changes[i].new_bytes);
-        out.push_back(p);
-    }
-    return out;
-}
-
-int Adv360Workspace::changed_line_count(int profile) const {
-    const std::vector<FileChange> changes = plan(profile);
-    int n = 0;
-    for (size_t i = 0; i < changes.size(); ++i) {
-        n += kinesis::changed_line_count(changes[i].base_bytes, changes[i].new_bytes);
-    }
-    return n;
 }
 
 Error Adv360Workspace::check_conflicts(int profile) const {

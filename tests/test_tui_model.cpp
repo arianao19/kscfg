@@ -2,7 +2,9 @@
 #include "test_framework.h"
 
 #include "app/tui_model.h"
+#include "device_registry.h"
 #include "fake_fs.h"
+#include "legacy_workspace.h"
 #include "workspace.h"
 
 using namespace kinesis;
@@ -25,6 +27,14 @@ void setup_tui_fs(FakeFileSystem &fs) {
                 "model=Advantage 360\r\nkbd_fw_r=1.0.69\r\nprofile=1\r\nstatus=2\r\nlock=OFF\r\n");
 }
 
+std::string g_ejected;
+bool g_eject_fails = false;
+Error fake_eject(const std::string &path) {
+    if (g_eject_fails) return make_error(ERR_BUSY, "eject failed");
+    g_ejected = path;
+    return Error();
+}
+
 bool lines_contain(const std::vector<std::string> &lines, const std::string &needle) {
     for (size_t i = 0; i < lines.size(); ++i) {
         if (lines[i].find(needle) != std::string::npos) return true;
@@ -39,7 +49,7 @@ TEST(tui_render_and_navigation) {
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     CHECK_EQ_INT(m.profile(), 1);
     CHECK_EQ_INT(m.layer(), 0);
@@ -71,7 +81,7 @@ TEST(tui_assign_undo_and_write_flow) {
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::special(TuiKey::ENTER), "t");
     CHECK(m.mode() == TUI_PICKER);
@@ -113,11 +123,13 @@ TEST(tui_disable_and_profile_unavailable_and_validation_block) {
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::character('x'), "t");
-    CHECK(ws.profile_dirty(1));
+    CHECK_EQ_STR(ws.layout(1).line(1).entry.action, "null");
+    m.handle_key(TuiKey::character('d'), "t");
     CHECK(ws.layout(1).line(1).entry.disabled);
+    CHECK(lines_contain(m.render_lines(24, 80), "> caps   default caps"));
 
     // Profile 3 does not exist: stay on 2 after switching right twice? Start at 1 -> 2 -> fails 3.
     m.handle_key(TuiKey::special(TuiKey::RIGHT), "t");
@@ -132,7 +144,7 @@ TEST(tui_disable_and_profile_unavailable_and_validation_block) {
                  "<base>\r\n[caps]>[esc]\r\n[a]>[bogus]\r\n");
     Adv360Workspace ws2;
     CHECK(Adv360Workspace::open(&fs2, "/dev", "/app", &ws2).ok());
-    TuiModel m2(&ws2, 1);
+    TuiModel m2(&ws2, &ws2, fake_eject, 1);
     CHECK(m2.init().ok());
     m2.handle_key(TuiKey::character('x'), "t"); // valid edit; invalid [a] line still present
     m2.handle_key(TuiKey::character('w'), "t");
@@ -151,7 +163,7 @@ TEST(tui_prompt_editors_and_reload) {
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
 
     m.handle_key(TuiKey::character('t'), "t");
@@ -198,7 +210,7 @@ TEST(tui_profile_zero_readonly_and_jump) {
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::special(TuiKey::LEFT), "t");
     CHECK_EQ_INT(m.profile(), 0);
@@ -219,7 +231,7 @@ TEST(tui_preset_backup_export_import) {
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::character('c'), "t");
     CHECK(m.mode() == TUI_PRESET);
@@ -256,7 +268,7 @@ TEST(tui_settings_write_refused_with_keyboard_hint) {
     const std::string before = fs.get_file("/dev/settings/settings.txt");
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::special(TuiKey::LEFT), "t");
     CHECK(m.profile_readonly());
@@ -271,7 +283,7 @@ TEST(tui_quit_asks_when_any_profile_has_unwritten_edits) {
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     CHECK(ws.set_remap(2, 0, "a", "b").ok()); // not the profile on screen
     m.handle_key(TuiKey::character('q'), "t");
@@ -289,7 +301,7 @@ TEST(tui_unlock_shows_the_lock_and_asks) {
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::character('L'), "t");
     CHECK_EQ_STR(m.status(), "no write lock");
@@ -311,7 +323,7 @@ TEST(tui_review_can_reach_every_diff_line_and_always_shows_the_question) {
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
     CHECK(ws.apply_preset(1, "dvorak").ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::character('w'), "t");
     const std::vector<FileDiffPreview> all = ws.preview(1);
@@ -341,7 +353,7 @@ TEST(tui_backup_list_scrolls_with_newest_first) {
     }
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::character('b'), "t");
     CHECK(lines_contain(m.render_lines(24, 80), "> 2026-39"));
@@ -354,7 +366,7 @@ TEST(tui_macro_tokens_follow_the_cli_rules_and_file_text_cannot_drive_the_termin
     setup_tui_fs(fs);
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::character('m'), "t");
     const std::string text = "q - h,i {s5}";
@@ -370,7 +382,7 @@ TEST(tui_review_fits_short_terminals) {
     Adv360Workspace ws;
     CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
     CHECK(ws.apply_preset(1, "dvorak").ok());
-    TuiModel m(&ws, 1);
+    TuiModel m(&ws, &ws, fake_eject, 1);
     CHECK(m.init().ok());
     m.handle_key(TuiKey::character('w'), "t");
     for (int rows = 5; rows <= 12; ++rows) {
@@ -378,4 +390,127 @@ TEST(tui_review_fits_short_terminals) {
         CHECK_EQ_INT(lines.size(), rows);
         CHECK(lines_contain(lines, "Apply? [y/N]"));
     }
+}
+
+TEST(tui_eject_asks_first_and_leaves_only_when_it_worked) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    TuiModel m(&ws, &ws, fake_eject, 1);
+    CHECK(m.init().ok());
+    CHECK(ws.set_remap(2, 0, "a", "b").ok());
+    g_ejected.clear();
+    m.handle_key(TuiKey::character('e'), "t");
+    CHECK(lines_contain(m.render_lines(24, 200), "not written yet are lost"));
+    m.handle_key(TuiKey::character('n'), "t");
+    CHECK_EQ_STR(g_ejected, "");
+    m.handle_key(TuiKey::character('e'), "t");
+    g_eject_fails = true;
+    m.handle_key(TuiKey::character('y'), "t");
+    g_eject_fails = false;
+    CHECK(!m.quit());
+    CHECK(m.status().find("eject failed") != std::string::npos);
+    CHECK(ws.has_unsaved());
+    m.handle_key(TuiKey::character('e'), "t");
+    m.handle_key(TuiKey::character('y'), "t");
+    CHECK(m.quit());
+    CHECK_EQ_STR(g_ejected, "/dev");
+    CHECK(m.farewell().find("SmartSet") != std::string::npos);
+}
+
+TEST(tui_shows_and_removes_a_macro_with_its_cotrigger) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    fs.add_file("/dev/layouts/layout1.txt", "<base>\r\n{lctr}{caps}>{h}{i}\r\n<keypad>\r\n{caps}>{x}\r\n");
+    Adv360Workspace ws;
+    CHECK(Adv360Workspace::open(&fs, "/dev", "/app", &ws).ok());
+    TuiModel m(&ws, &ws, fake_eject, 1);
+    CHECK(m.init().ok());
+    CHECK(lines_contain(m.render_lines(24, 80), "> caps   custom  {lctr}{caps}>{h}{i}"));
+    m.handle_key(TuiKey::character('M'), "t");
+    CHECK_EQ_STR(m.prompt_input(), "caps lctr");
+    m.handle_key(TuiKey::special(TuiKey::ENTER), "t");
+    CHECK_EQ_STR(ws.layout(1).serialize(), "<base>\r\n*{lctr}{caps}>{h}{i}\r\n<keypad>\r\n{caps}>{x}\r\n");
+}
+
+TEST(tui_edits_the_other_models_with_the_same_keys) {
+    FakeFileSystem fs;
+    fs.add_dir("/tko");
+    fs.add_dir("/tko/layouts");
+    fs.add_dir("/tko/settings");
+    fs.add_dir("/app");
+    fs.add_file("/tko/settings/kbd_settings.txt", "startup_file=layout2.txt\r\n");
+    fs.add_file("/tko/layouts/layout2.txt", "[caps]>[esc]\r\n");
+    LegacyWorkspace ws;
+    CHECK(LegacyWorkspace::open(&fs, "/tko", "/app", "tko", &ws).ok());
+    TuiModel m(&ws, 0, fake_eject, 0);
+    CHECK(m.init().ok());
+    CHECK_EQ_INT(m.profile(), 2);
+    CHECK(lines_contain(m.render_lines(24, 80), "> caps   custom  esc"));
+    m.handle_key(TuiKey::character('x'), "t");
+    CHECK_EQ_STR(ws.layout(2).serialize(), "[caps]>[null]\r\n");
+    m.handle_key(TuiKey::character('d'), "t");
+    CHECK_EQ_STR(ws.layout(2).serialize(), "");
+    m.handle_key(TuiKey::character('i'), "t"); // lighting stays read-only
+    CHECK(m.mode() == TUI_BROWSE);
+    m.handle_key(TuiKey::special(TuiKey::ENTER), "t");
+    send_text(m, "f6");
+    m.handle_key(TuiKey::special(TuiKey::ENTER), "t");
+    m.handle_key(TuiKey::character('w'), "t");
+    CHECK(lines_contain(m.render_lines(24, 200), "not yet tested on a real TKO"));
+    m.handle_key(TuiKey::character('y'), "t-tko");
+    CHECK(m.status().find("written") == 0);
+    CHECK(fs.get_file("/tko/layouts/layout2.txt").find("[caps]>[F6]") == 0);
+    m.handle_key(TuiKey::special(TuiKey::TAB), "t");
+    CHECK_EQ_INT(m.layer(), 1);
+    m.handle_key(TuiKey::character('5'), "t"); // no such layer here
+    CHECK_EQ_INT(m.layer(), 1);
+    for (int i = 0; i < 9; ++i) m.handle_key(TuiKey::special(TuiKey::LEFT), "t");
+    CHECK_EQ_INT(m.profile(), 1); // the factory profile 0 is Advantage 360 only
+}
+
+TEST(tui_edits_pedals) {
+    FakeFileSystem fs;
+    fs.add_dir("/se2");
+    fs.add_dir("/se2/active");
+    fs.add_dir("/app");
+    fs.add_file("/se2/active/pedals.txt", "[lpedal]>[a]\r\n");
+    LegacyWorkspace ws;
+    CHECK(LegacyWorkspace::open(&fs, "/se2", "/app", "savant-elite2", &ws).ok());
+    TuiModel m(&ws, 0, fake_eject, 0);
+    CHECK(m.init().ok());
+    m.handle_key(TuiKey::character('/'), "t");
+    send_text(m, "lpedal");
+    m.handle_key(TuiKey::special(TuiKey::ENTER), "t");
+    m.handle_key(TuiKey::character('m'), "t");
+    send_text(m, "lpedal - -lctrl c +lctrl");
+    m.handle_key(TuiKey::special(TuiKey::ENTER), "t");
+    CHECK_EQ_STR(ws.pedals().serialize(), "{lpedal}>{-lctrl}{c}{+lctrl}\r\n");
+    m.handle_key(TuiKey::character('d'), "t");
+    CHECK_EQ_STR(ws.describe(1, 0, "lpedal", 0), "(none)");
+}
+
+TEST(smartset_model_is_found_by_label_or_files) {
+    FakeFileSystem fs;
+    setup_tui_fs(fs);
+    fs.add_dir("/v");
+    fs.add_dir("/v/kb");
+    fs.add_dir("/v/kb/settings");
+    fs.add_file("/v/kb/settings/kbd_settings.txt", "startup_file=layout1.txt\r\n");
+    const DeviceDescriptor *d = 0;
+    CHECK(identify_smartset(&fs, "/dev/", &d).ok());
+    CHECK_EQ_STR(d->id, "adv360-smartset");
+    CHECK_EQ_INT(identify_smartset(&fs, "/v/kb", &d).code, ERR_INVALID_ARGUMENT); // Freestyle or TKO?
+    CHECK_EQ_INT(identify_smartset(&fs, "/app", &d).code, ERR_NOT_FOUND);
+    std::vector<VolumeInfo> volumes;
+    volumes.push_back(VolumeInfo("/app", "Backup"));
+    volumes.push_back(VolumeInfo("/dev", "stick")); // unlabelled copy: only when nothing better
+    std::string path;
+    CHECK(find_smartset_volume(&fs, volumes, &path, &d));
+    CHECK_EQ_STR(path, "/dev/");
+    volumes.push_back(VolumeInfo("/v/kb", find_descriptor_by_id("tko")->volume_labels[0]));
+    CHECK(find_smartset_volume(&fs, volumes, &path, &d));
+    CHECK_EQ_STR(path, "/v/kb/");
+    CHECK_EQ_STR(d->id, "tko");
 }

@@ -51,7 +51,7 @@ fi
 (cd zmk/app && west zephyr-export >/dev/null 2>&1 &&
   ZEPHYR_TOOLCHAIN_VARIANT=host west build -d "$work/build" -b native_sim//zmk_test_mock -p -- \
     -DZMK_CONFIG="$here" >"$work/build.log" 2>&1) || { tail -20 "$work/build.log" >&2; exit 1; }
-make -C "$root" cli >/dev/null
+make -C "$root" cli tui >/dev/null
 cli="$root/build/kscfg-cli"
 
 cat >"$work/keyboard.sh" <<END
@@ -89,7 +89,8 @@ zmk zmk-set --layer Base --position 0 --action lshf+a --yes | grep -q '^saved in
 zmk zmk-set --layer Fn --position 5 --behavior layer-tap --param1 Num --param2 spc --yes | grep -q '^saved' || fail "layer-tap"
 zmk zmk-set --layer Fn --position 6 --behavior bluetooth --param1 "select profile" --param2 2 --yes | grep -q '^saved' || fail "bluetooth"
 zmk zmk-set --layer Fn --position 1 --behavior bluetooth --param1 nonsense --yes | grep -q 'do not fit' || fail "bad value accepted"
-echo "edited over Bluetooth"
+python3 -I "$root/tests/tui_smoke.py" --zmk "ble:$address" || fail "TUI"
+echo "edited over Bluetooth with the CLI and the TUI"
 
 sudo pkill -9 -x zmk.exe
 bluetoothctl disconnect "$address" >/dev/null || true
@@ -99,6 +100,7 @@ sudo sh "$work/keyboard.sh"
 sleep 1
 bluetoothctl connect "$address" >/dev/null || fail "reconnect"
 unlocked
+zmk zmk-keymap --layer Base | grep -q '^  2.Key Press b$' || fail "TUI edit lost after a restart"
 zmk zmk-keymap | grep -q '^  5.Layer-Tap Num spc$' || fail "layer-tap lost after a restart"
 zmk zmk-keymap | grep -q '^  6.Bluetooth Select Profile 2$' || fail "bluetooth lost after a restart"
 # What the restarted firmware types for key 0: Left Shift (0x02) with keyboard usage 0x04.

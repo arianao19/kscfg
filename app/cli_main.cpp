@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Headless CLI for kscfg. Thin client of Adv360Workspace + PosixFileSystem.
+// Headless CLI for kscfg. Thin client of the core workspaces.
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -17,7 +17,7 @@
 #include "presets.h"
 #include "workspace.h"
 #include "zmk_edit.h"
-#include "zmk_studio.h"
+#include "zmk_link.h"
 
 using namespace kinesis;
 
@@ -128,7 +128,8 @@ void print_usage() {
         "  kscfg-cli set-remap --source DIR --profile N --layer L --position P --action A [--yes|--dry-run]\n"
         "  kscfg-cli set-taphold --source DIR --profile N --layer L --position P --tap T --ms N --hold H [--yes|--dry-run]\n"
         "  kscfg-cli set-macro --source DIR --profile N --layer L --trigger G [--cotrigger C] --tokens a,b,c [--yes|--dry-run]\n"
-        "  kscfg-cli disable --source DIR --profile N --layer L --position P [--yes|--dry-run]\n"
+        "  kscfg-cli disable --source DIR --profile N --layer L --position P [--yes|--dry-run]   (dead key: [P]>[null])\n"
+        "  kscfg-cli reset --source DIR --profile N --layer L --position P [--yes|--dry-run]   (back to its default)\n"
         "  kscfg-cli disable-macro --source DIR --profile N --layer L --trigger G [--cotrigger C] [--yes|--dry-run]\n"
         "  kscfg-cli presets\n"
         "  kscfg-cli preset --source DIR --profile N --id dvorak|colemak|workman|mac-thumbs|linux-thumbs [--yes|--dry-run]\n"
@@ -150,12 +151,11 @@ void print_usage() {
         "\n"
         "Other SmartSet models: add --model advantage2|freestyle-pro|freestyle-edge|\n"
         "freestyle-edge-rgb|tko|savant-elite2 to validate, view, set-remap, set-taphold,\n"
-        "set-macro, disable (remap to null), reset (back to default), disable-macro (removes the\n"
-        "macro), backups, restore (--layer top|fn|keypad or 0|1, default top; --profile defaults to\n"
-        "the active one). Savant Elite2: kscfg-cli set-pedal --model savant-elite2 --source DIR\n"
-        "--pedal lpedal|mpedal|rpedal|jack1..4 --tokens a,b [--yes|--dry-run]; disable --pedal P\n"
-        "clears a pedal. Only the layout\n"
-        "or pedal file is written; settings and lighting stay read-only.\n"
+        "set-macro, disable, reset, disable-macro, backups, restore (--layer top|fn|keypad or 0|1,\n"
+        "default top; --profile defaults to the active one). Savant Elite2: kscfg-cli set-pedal --model savant-elite2 --source DIR\n"
+        "--pedal lpedal|mpedal|rpedal|jack1..4 --tokens a,b [--yes|--dry-run]; disable or reset\n"
+        "--pedal P clears a pedal. Only the layout or pedal file is written; settings and lighting stay\n"
+        "read-only.\n"
         "\n"
         "Common edit options: --app-data DIR (default: platform config dir).\n"
         "Safety: --read-only forbids all mutating commands; inspect/validate/view never write.\n"
@@ -205,21 +205,6 @@ bool require_layer(const Args &args, int *layer) {
         return false;
     }
     return true;
-}
-
-void print_layout_entry(const Adv360Entry &e) {
-    if (e.kind == ADV360_ENTRY_REMAP) {
-        std::printf("[%s]>[%s]", e.position.c_str(), e.action.c_str());
-    } else if (e.kind == ADV360_ENTRY_TAPHOLD) {
-        std::printf("[%s]>[%s][t&h%d][%s]", e.taphold.position.c_str(),
-                    e.taphold.tap.c_str(), e.taphold.ms, e.taphold.hold.c_str());
-    } else if (e.kind == ADV360_ENTRY_MACRO) {
-        if (e.macro.has_cotrigger) std::printf("{%s}", e.macro.cotrigger.c_str());
-        std::printf("{%s}>", e.macro.trigger.c_str());
-        for (size_t i = 0; i < e.macro.tokens.size(); ++i) {
-            std::printf("{%s}", e.macro.tokens[i].c_str());
-        }
-    }
 }
 
 int cmd_devices() {
@@ -330,30 +315,18 @@ int cmd_view(const Args &args) {
         print_error(e);
         return 1;
     }
-    const Adv360Layout &layout = ws.layout(profile);
     std::string only_pos = args.has_opt("position") ? ascii_lower(args.opt("position")) : "";
     if (!only_pos.empty() && !adv360_is_position(only_pos)) {
         std::fprintf(stderr, "error: unknown position %s\n", only_pos.c_str());
         return 2;
     }
-    size_t count = 0;
-    const Adv360PositionDef *positions = adv360_positions(&count);
-    for (size_t i = 0; i < count; ++i) {
-        if (!positions[i].programmable) continue;
-        if (!only_pos.empty() && only_pos != positions[i].token) continue;
-        std::printf("%-5s ", positions[i].token);
-        size_t idx = 0;
-        std::string def;
-        const bool has_def = adv360_default_action(layer, positions[i].token, &def);
-        if (layout.find_effective_binding(layer, positions[i].token, &idx)) {
-            std::printf("custom ");
-            print_layout_entry(layout.line(idx).entry);
-            std::printf("\n");
-        } else {
-            std::printf("default ");
-            if (has_def) std::printf("%s\n", def.c_str());
-            else std::printf("(uncertain)\n");
-        }
+    const std::vector<std::string> positions = ws.positions(layer);
+    for (size_t i = 0; i < positions.size(); ++i) {
+        if (!only_pos.empty() && only_pos != positions[i]) continue;
+        bool custom = false;
+        const std::string text = ws.describe(profile, layer, positions[i], &custom);
+        std::printf("%-5s %s %s\n", positions[i].c_str(), custom ? "custom" : "default",
+                    printable(text).c_str());
     }
     return 0;
 }
@@ -418,7 +391,53 @@ void print_diff_preview(const std::string &rel, const std::string &old_bytes,
     }
 }
 
-int finish_workspace_change(const Args &args, Adv360Workspace &ws, int work_profile);
+int finish_workspace_change(const Args &args, SmartSetWorkspace &ws, int work_profile);
+
+// The edits every model has. Returns -1 when `cmd` is not one of them, 2 after a usage error, else
+// 0 with the result in *e.
+int key_edit(const Args &args, const std::string &cmd, SmartSetWorkspace &ws, int profile, int layer,
+             Error *e) {
+    static const char *kNeeds[][5] = {{"set-remap", "position", "action", 0, 0},
+                                      {"set-taphold", "position", "tap", "ms", "hold"},
+                                      {"set-macro", "trigger", "tokens", 0, 0},
+                                      {"disable", "position", 0, 0, 0},
+                                      {"reset", "position", 0, 0, 0},
+                                      {"disable-macro", "trigger", 0, 0, 0}};
+    size_t c = 0;
+    while (c < sizeof(kNeeds) / sizeof(kNeeds[0]) && cmd != kNeeds[c][0]) ++c;
+    if (c == sizeof(kNeeds) / sizeof(kNeeds[0])) return -1;
+    const std::string position = args.opt(args.has_opt("pedal") ? "pedal" : "position");
+    for (int i = 1; i < 5 && kNeeds[c][i]; ++i) {
+        const std::string need = kNeeds[c][i];
+        if (!(need == "position" ? position : args.opt(need)).empty()) continue;
+        std::fprintf(stderr, "error: %s needs --%s\n", cmd.c_str(), need.c_str());
+        return 2;
+    }
+    if (cmd == "set-remap") {
+        *e = ws.set_remap(profile, layer, position, args.opt("action"));
+    } else if (cmd == "set-taphold") {
+        int ms = 0;
+        if (!parse_uint(args.opt("ms"), &ms)) {
+            std::fprintf(stderr, "error: --ms must be a number\n");
+            return 2;
+        }
+        *e = ws.set_taphold(profile, layer, position, args.opt("tap"), ms, args.opt("hold"));
+    } else if (cmd == "set-macro") {
+        std::vector<std::string> tokens;
+        if (!split_tokens(args.opt("tokens"), &tokens)) {
+            std::fprintf(stderr, "error: --tokens has no token\n");
+            return 2;
+        }
+        *e = ws.set_macro(profile, layer, args.opt("trigger"), args.opt("cotrigger"), tokens);
+    } else if (cmd == "disable") {
+        *e = ws.disable_key(profile, layer, position);
+    } else if (cmd == "reset") {
+        *e = ws.reset_binding(profile, layer, position);
+    } else {
+        *e = ws.reset_macro(profile, layer, args.opt("trigger"), args.opt("cotrigger"));
+    }
+    return 0;
+}
 
 int cmd_edit(const Args &args) {
     const std::string cmd = args.positional[0];
@@ -433,48 +452,13 @@ int cmd_edit(const Args &args) {
     }
 
     int profile = 0;
-    int layer = -1;
-    if (cmd == "set-remap" || cmd == "set-taphold" || cmd == "set-macro" ||
-        cmd == "disable" || cmd == "disable-macro") {
+    if (cmd != "set-led") {
+        int layer = -1;
         if (!require_profile(args, &profile)) return 2;
         if (!require_layer(args, &layer)) return 2;
-        if (cmd == "set-remap") {
-            if (!args.has_opt("position") || !args.has_opt("action")) {
-                std::fprintf(stderr, "error: --position and --action are required\n");
-                return 2;
-            }
-            e = ws.set_remap(profile, layer, args.opt("position"), args.opt("action"));
-        } else if (cmd == "set-taphold") {
-            int ms = 0;
-            if (!args.has_opt("position") || !args.has_opt("tap") || !args.has_opt("ms") ||
-                !args.has_opt("hold") || !parse_uint(args.opt("ms"), &ms)) {
-                std::fprintf(stderr, "error: --position --tap --ms --hold are required\n");
-                return 2;
-            }
-            e = ws.set_taphold(profile, layer, args.opt("position"), args.opt("tap"), ms,
-                               args.opt("hold"));
-        } else if (cmd == "set-macro") {
-            std::vector<std::string> tokens;
-            if (!args.has_opt("trigger") || !args.has_opt("tokens") ||
-                !split_tokens(args.opt("tokens"), &tokens)) {
-                std::fprintf(stderr, "error: --trigger and non-empty --tokens are required\n");
-                return 2;
-            }
-            e = ws.set_macro(profile, layer, args.opt("trigger"), args.opt("cotrigger"), tokens);
-        } else if (cmd == "disable-macro") {
-            if (!args.has_opt("trigger")) {
-                std::fprintf(stderr, "error: --trigger is required\n");
-                return 2;
-            }
-            e = ws.disable_macro(profile, layer, args.opt("trigger"), args.opt("cotrigger"));
-        } else {
-            if (!args.has_opt("position")) {
-                std::fprintf(stderr, "error: --position is required\n");
-                return 2;
-            }
-            e = ws.disable_binding(profile, layer, args.opt("position"));
-        }
-    } else if (cmd == "set-led") {
+        const int rc = key_edit(args, cmd, ws, profile, layer, &e);
+        if (rc != 0) return 2;
+    } else {
         if (!require_profile(args, &profile)) return 2;
         int indicator = 0;
         if (!args.has_opt("indicator") || !parse_uint(args.opt("indicator"), &indicator) ||
@@ -490,9 +474,6 @@ int cmd_edit(const Args &args) {
             return 2;
         }
         e = ws.set_led(profile, indicator - 1, func, has_rgb, r, g, b);
-    } else {
-        std::fprintf(stderr, "error: unknown edit command %s\n", cmd.c_str());
-        return 2;
     }
 
     if (!e.ok()) {
@@ -558,13 +539,13 @@ int report_written(const Error &e, const TransactionResult &res, const std::stri
     return 0;
 }
 
-int finish_workspace_change(const Args &args, Adv360Workspace &ws, int work_profile) {
+int finish_workspace_change(const Args &args, SmartSetWorkspace &ws, int work_profile) {
     const int rc = review_change(args, ws.validation(work_profile), ws.plan(work_profile),
-                                 ws.changed_line_count(work_profile), "");
+                                 ws.changed_line_count(work_profile), ws.write_note());
     if (rc >= 0) return rc;
     TransactionResult res;
     const Error e = ws.apply(work_profile, platform_timestamp_now(), &res);
-    return report_written(e, res, adv360_smartset_descriptor().reload_instruction);
+    return report_written(e, res, ws.descriptor().reload_instruction);
 }
 
 int print_backups(const std::vector<std::string> &backups) {
@@ -635,31 +616,10 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
         return 0;
     }
     std::vector<std::string> tokens;
-    if (cmd == "set-remap") {
-        e = ws.set_remap(profile, layer, args.opt("position"), args.opt("action"));
-    } else if (cmd == "set-taphold") {
-        int ms = 0;
-        if (!parse_uint(args.opt("ms"), &ms)) { std::fprintf(stderr, "error: --ms N required\n"); return 2; }
-        e = ws.set_taphold(profile, layer, args.opt("position"), args.opt("tap"), ms, args.opt("hold"));
-    } else if (cmd == "set-macro") {
-        if (args.has_opt("cotrigger")) {
-            std::fprintf(stderr, "error: --cotrigger is not supported for this model yet\n");
-            return 2;
-        }
-        if (!split_tokens(args.opt("tokens"), &tokens)) { std::fprintf(stderr, "error: --tokens required\n"); return 2; }
-        e = ws.set_macro(profile, layer, args.opt("trigger"), tokens);
-    } else if (cmd == "disable" && ws.is_pedal_device()) {
-        e = ws.set_pedal(args.opt("pedal"), tokens);
-    } else if (cmd == "disable") {
-        e = ws.set_remap(profile, layer, args.opt("position"), "null"); // official disable
-    } else if (cmd == "reset") {
-        e = ws.reset_binding(profile, layer, args.opt("position"));
-    } else if (cmd == "disable-macro") {
-        if (args.has_opt("cotrigger")) {
-            std::fprintf(stderr, "error: --cotrigger is not supported for this model yet\n");
-            return 2;
-        }
-        e = ws.reset_macro(profile, layer, args.opt("trigger"));
+    const int edit = key_edit(args, cmd, ws, profile, layer, &e);
+    if (edit > 0) return edit;
+    if (edit == 0) {
+        // done; e tells how it went
     } else if (cmd == "set-pedal") {
         if (!split_tokens(args.opt("tokens"), &tokens)) {
             std::fprintf(stderr, "error: --tokens required (use disable --pedal P to clear a pedal)\n");
@@ -675,16 +635,7 @@ int cmd_legacy(const Args &args, const std::string &cmd) {
         return 2;
     }
     if (!e.ok()) { print_error(e); return 1; }
-
-    const int rc = review_change(args, ws.validation(profile), ws.plan(profile),
-                                 ws.changed_line_count(profile),
-                                 "note: " + ws.descriptor().display_name + " file format from the "
-                                 "official SmartSet app; not yet tested on this hardware by the "
-                                 "community.");
-    if (rc >= 0) return rc;
-    TransactionResult res;
-    e = ws.apply(profile, platform_timestamp_now(), &res);
-    return report_written(e, res, ws.descriptor().reload_instruction);
+    return finish_workspace_change(args, ws, profile);
 }
 
 int cmd_presets() {
@@ -832,37 +783,20 @@ int cmd_zmk_ports() {
     return 0;
 }
 
-// One open connection to a ZMK Studio keyboard, over USB or Bluetooth.
-class ZmkLink {
-public:
-    ZmkLink() : rpc_(0) {}
-    ~ZmkLink() { delete rpc_; }
-    // Returns the exit code, 0 when open.
-    int open(const Args &args) {
-        if (!args.has_opt("device")) {
-            std::fprintf(stderr, "error: --device PATH or ble:ID is required (see zmk-ports)\n");
-            return 2;
-        }
-        const std::string device = args.opt("device");
-        const bool use_ble = device.compare(0, 4, "ble:") == 0;
-        const Error e = use_ble ? ble_.open(device.substr(4)) : serial_.open(device);
-        if (!e.ok()) { print_error(e); return 1; }
-        rpc_ = new ZmkRpc(use_ble ? static_cast<ZmkTransport *>(&ble_) : &serial_);
-        return 0;
+// Returns the exit code, 0 when open.
+int open_zmk(const Args &args, ZmkLink *link) {
+    if (!args.has_opt("device")) {
+        std::fprintf(stderr, "error: --device PATH or ble:ID is required (see zmk-ports)\n");
+        return 2;
     }
-    ZmkRpc &rpc() { return *rpc_; }
-
-private:
-    ZmkLink(const ZmkLink &);
-    ZmkLink &operator=(const ZmkLink &);
-    PlatformSerialTransport serial_;
-    BleTransport ble_;
-    ZmkRpc *rpc_;
-};
+    const Error e = link->open(args.opt("device"));
+    if (!e.ok()) { print_error(e); return 1; }
+    return 0;
+}
 
 int cmd_zmk_info(const Args &args) {
     ZmkLink link;
-    const int failed = link.open(args);
+    const int failed = open_zmk(args, &link);
     if (failed) return failed;
     ZmkRpc &rpc = link.rpc();
     ZmkDeviceInfo info;
@@ -886,7 +820,7 @@ int cmd_zmk_info(const Args &args) {
 
 int cmd_zmk_behaviors(const Args &args) {
     ZmkLink link;
-    const int failed = link.open(args);
+    const int failed = open_zmk(args, &link);
     if (failed) return failed;
     std::vector<ZmkBehavior> behaviors;
     const Error e = link.rpc().get_behaviors(&behaviors);
@@ -901,7 +835,7 @@ int cmd_zmk_behaviors(const Args &args) {
 
 int cmd_zmk_keymap(const Args &args) {
     ZmkLink link;
-    const int failed = link.open(args);
+    const int failed = open_zmk(args, &link);
     if (failed) return failed;
     ZmkKeymap keymap;
     std::vector<ZmkBehavior> behaviors;
@@ -932,7 +866,7 @@ int cmd_zmk_set(const Args &args) {
         return 2;
     }
     ZmkLink link;
-    const int failed = link.open(args);
+    const int failed = open_zmk(args, &link);
     if (failed) return failed;
     ZmkKeymap keymap;
     std::vector<ZmkBehavior> behaviors;
@@ -1025,7 +959,7 @@ int main(int argc, char **argv) {
     if (cmd == "zmk-behaviors") return cmd_zmk_behaviors(args);
     if (cmd == "zmk-set") return cmd_zmk_set(args);
     if (cmd == "set-remap" || cmd == "set-taphold" || cmd == "set-macro" ||
-        cmd == "disable" || cmd == "disable-macro" || cmd == "set-led") {
+        cmd == "disable" || cmd == "reset" || cmd == "disable-macro" || cmd == "set-led") {
         return cmd_edit(args);
     }
     if (cmd == "set-setting") {

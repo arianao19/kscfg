@@ -19,6 +19,7 @@ CORE_SRC := \
 	core/device_registry.cpp \
 	core/legacy_format.cpp \
 	core/family_catalog.cpp \
+	core/smartset.cpp \
 	core/legacy_workspace.cpp \
 	core/presets.cpp \
 	core/protobuf_wire.cpp \
@@ -47,9 +48,11 @@ TEST_SRC := $(wildcard tests/*.cpp)
 TEST_OBJ := $(patsubst tests/%.cpp,$(BUILD_DIR)/tests/%.o,$(TEST_SRC))
 CORE_OBJ := $(patsubst core/%.cpp,$(BUILD_DIR)/core/%.o,$(CORE_SRC))
 PLATFORM_OBJ := $(patsubst platform/posix/%.cpp,$(BUILD_DIR)/platform/posix/%.o,$(PLATFORM_SRC))
-TUI_MODEL_OBJ := $(BUILD_DIR)/app/tui_model.o
+# The headless part of the TUI, which the tests link.
+TUI_MODEL_OBJ := $(patsubst %,$(BUILD_DIR)/app/%.o,tui_screen tui_model tui_zmk)
+TUI_OBJ := $(TUI_MODEL_OBJ) $(BUILD_DIR)/app/tui_term_posix.o $(BUILD_DIR)/app/tui_main.o
 
-.PHONY: all check check-cli check-emulation clean gen-catalog gen-catalog-check fuzz cli tui gui apps
+.PHONY: all check check-cli check-tui check-emulation clean gen-catalog gen-catalog-check fuzz cli tui gui apps
 
 all: check cli
 
@@ -61,6 +64,9 @@ check-cli: $(CLI_BIN)
 	sh tests/readonly_smoke.sh
 	sh tests/cli_safety_smoke.sh
 
+check-tui: $(TUI_BIN)
+	python3 -I tests/tui_smoke.py
+
 check-emulation: $(CLI_BIN) $(GUI_BIN)
 	sh tests/emulation_smoke.sh
 
@@ -71,12 +77,12 @@ $(CLI_BIN): app/cli_main.cpp $(CORE_OBJ) $(PLATFORM_OBJ) $(BLE_OBJ)
 
 $(BUILD_DIR)/app/%.o: app/%.cpp
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $< -o $@
 
 tui: $(TUI_BIN)
-$(TUI_BIN): app/tui_main.cpp $(TUI_MODEL_OBJ) $(CORE_OBJ) $(PLATFORM_OBJ)
+$(TUI_BIN): $(TUI_OBJ) $(CORE_OBJ) $(PLATFORM_OBJ) $(BLE_OBJ)
 	@mkdir -p $(dir $@)
-	$(CXX) $(CXXFLAGS) app/tui_main.cpp $(TUI_MODEL_OBJ) $(CORE_OBJ) $(PLATFORM_OBJ) -o $@ $(LDFLAGS)
+	$(CXX) $(CXXFLAGS) $^ -o $@ $(LDFLAGS) $(BLE_LIBS)
 
 # macOS only (Cocoa frameworks). Linux and Windows GUIs: scripts/build/*_gui_docker.sh.
 # The default paths are where scripts/fetch-fltk.sh puts FLTK.
@@ -143,7 +149,7 @@ fuzz:
 		fuzz/fuzz_driver.cpp fuzz/fuzz_adv360_layout.cpp $(CORE_SRC) -o $(BUILD_DIR)/fuzz_driver
 	./$(BUILD_DIR)/fuzz_driver $(FUZZ_ITERS)
 
-DEPS := $(CORE_OBJ:.o=.d) $(PLATFORM_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(TUI_MODEL_OBJ:.o=.d)
+DEPS := $(CORE_OBJ:.o=.d) $(PLATFORM_OBJ:.o=.d) $(TEST_OBJ:.o=.d) $(TUI_OBJ:.o=.d)
 -include $(DEPS)
 
 clean:

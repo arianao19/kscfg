@@ -56,7 +56,12 @@ grep -q '^\[q\]>\[q\]\[t&h250\]\[lctr\]' "$tmp/dev/layouts/layout1.txt"
 
 "$cli" disable --source "$tmp/dev" --app-data "$tmp/app" --profile 1 \
   --layer base --position q --yes >/dev/null
-grep -q '^\*\[q\]>\[q\]\[t&h250\]\[lctr\]' "$tmp/dev/layouts/layout1.txt"
+grep -q '^\[q\]>\[null\]' "$tmp/dev/layouts/layout1.txt"
+
+"$cli" reset --source "$tmp/dev" --app-data "$tmp/app" --profile 1 \
+  --layer base --position q --yes >/dev/null
+grep -q '^\*\[q\]>\[null\]' "$tmp/dev/layouts/layout1.txt"
+"$cli" view --source "$tmp/dev" --profile 1 --layer base --position q | grep -q 'default q$'
 
 # settings.txt is read-only like the official 360 app: refused, file unchanged.
 before_settings="$(cksum < "$tmp/dev/settings/settings.txt")"
@@ -78,6 +83,11 @@ fi
   --position mute --action vol- --yes >/dev/null
 grep -q "fn \[mute\]>\[vol-\]" "$tmp/tko/layouts/layout1.txt"
 [ "$tko_settings" = "$(cksum < "$tmp/tko/settings/kbd_settings.txt")" ]
+# disable and reset mean the same on every model.
+"$cli" disable --model tko --source "$tmp/tko" --app-data "$tmp/app" --position caps --yes >/dev/null
+grep -q "^\[caps\]>\[null\]" "$tmp/tko/layouts/layout1.txt"
+"$cli" reset --model tko --source "$tmp/tko" --app-data "$tmp/app" --position caps --yes >/dev/null
+if grep -q "\[caps\]>" "$tmp/tko/layouts/layout1.txt"; then echo "reset kept the TKO line" >&2; exit 1; fi
 cp -R "$root/tests/fixtures/advantage2" "$tmp/adv2"
 "$cli" set-remap --model advantage2 --source "$tmp/adv2" --app-data "$tmp/app" --layer keypad \
   --position menu --action mute --yes >/dev/null

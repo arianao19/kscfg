@@ -6,7 +6,6 @@
 #include "adv360_catalog.h"
 #include "adv360_layout.h"
 #include "device_registry.h"
-#include "diff.h"
 
 namespace kinesis {
 
@@ -30,10 +29,14 @@ int profile_from_file(const std::string &name) {
     return 0;
 }
 
+Error no_cotrigger() {
+    return make_error(ERR_UNSUPPORTED, "co-triggers are not supported for this model yet");
+}
+
 } // namespace
 
 LegacyWorkspace::LegacyWorkspace()
-    : fs_(0), desc_(0), family_(0), dvorak_(false), active_profile_(1) {}
+    : desc_(0), family_(0), dvorak_(false), active_profile_(1) {}
 
 Error LegacyWorkspace::open(FileSystem *fs, const std::string &device_root,
                             const std::string &app_data_dir, const std::string &descriptor_id,
@@ -187,6 +190,37 @@ const EditSession &LegacyWorkspace::layout_session(int profile) const {
     return state(profile)->session;
 }
 
+std::vector<std::string> LegacyWorkspace::positions(int layer) const {
+    const int fl = family_layer(layer);
+    std::vector<std::string> out;
+    for (int i = 0; i < family_->key_count; ++i) {
+        const FamilyKeyDef &k = family_->keys[i];
+        if ((k.editable_mask & (1u << fl)) && k.position[fl][0] != '\0') out.push_back(k.position[fl]);
+    }
+    return out;
+}
+
+std::vector<ActionChoice> LegacyWorkspace::actions() const {
+    std::vector<ActionChoice> out;
+    for (int i = 0; i < family_->action_count; ++i) {
+        const FamilyActionDef &a = family_->actions[i];
+        if ((a.flags & FAMILY_ACTION_WRITABLE) == 0 || (a.flags & FAMILY_ACTION_HIDDEN)) continue;
+        ActionChoice c;
+        c.token = a.token;
+        c.label = a.label;
+        c.group = a.group;
+        out.push_back(c);
+    }
+    return out;
+}
+
+std::string LegacyWorkspace::describe(int profile, int layer, const std::string &position,
+                                      bool *custom) const {
+    if (custom) *custom = false;
+    const FamilyKeyDef *k = family_find_key(*family_, family_layer(layer), position);
+    return k ? describe_key(profile, layer, *k, custom) : std::string();
+}
+
 std::string LegacyWorkspace::describe_key(int profile, int layer, const FamilyKeyDef &key,
                                           bool *custom) const {
     if (custom) *custom = false;
@@ -234,7 +268,7 @@ Error LegacyWorkspace::apply_text(int profile, const std::string &bytes) {
 
 Error LegacyWorkspace::set_remap(int profile, int layer, const std::string &position,
                                  const std::string &action) {
-    if (is_pedal_device()) return make_error(ERR_UNSUPPORTED, "use set_pedal for Savant Elite2");
+    if (is_pedal_device()) return set_pedal(position, std::vector<std::string>(1, action));
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     LegacyLayout edited = state(profile)->layout;
@@ -255,8 +289,10 @@ Error LegacyWorkspace::set_taphold(int profile, int layer, const std::string &po
 }
 
 Error LegacyWorkspace::set_macro(int profile, int layer, const std::string &trigger,
+                                 const std::string &cotrigger,
                                  const std::vector<std::string> &tokens) {
-    if (is_pedal_device()) return make_error(ERR_UNSUPPORTED, "use set_pedal for Savant Elite2");
+    if (!cotrigger.empty()) return no_cotrigger();
+    if (is_pedal_device()) return set_pedal(trigger, tokens);
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     LegacyLayout edited = state(profile)->layout;
@@ -265,8 +301,13 @@ Error LegacyWorkspace::set_macro(int profile, int layer, const std::string &trig
     return apply_text(profile, edited.serialize());
 }
 
+Error LegacyWorkspace::disable_key(int profile, int layer, const std::string &position) {
+    if (is_pedal_device()) return set_pedal(position, std::vector<std::string>());
+    return SmartSetWorkspace::disable_key(profile, layer, position);
+}
+
 Error LegacyWorkspace::reset_binding(int profile, int layer, const std::string &position) {
-    if (is_pedal_device()) return make_error(ERR_UNSUPPORTED, "use set_pedal for Savant Elite2");
+    if (is_pedal_device()) return set_pedal(position, std::vector<std::string>());
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     LegacyLayout edited = state(profile)->layout;
@@ -275,8 +316,10 @@ Error LegacyWorkspace::reset_binding(int profile, int layer, const std::string &
     return apply_text(profile, edited.serialize());
 }
 
-Error LegacyWorkspace::reset_macro(int profile, int layer, const std::string &trigger) {
-    if (is_pedal_device()) return make_error(ERR_UNSUPPORTED, "use set_pedal for Savant Elite2");
+Error LegacyWorkspace::reset_macro(int profile, int layer, const std::string &trigger,
+                                   const std::string &cotrigger) {
+    if (!cotrigger.empty()) return no_cotrigger();
+    if (is_pedal_device()) return set_pedal(trigger, std::vector<std::string>());
     Error e = load_profile(profile);
     if (!e.ok()) return e;
     LegacyLayout edited = state(profile)->layout;
@@ -338,13 +381,6 @@ Error LegacyWorkspace::reload_profile(int profile) {
     return e;
 }
 
-std::vector<std::string> LegacyWorkspace::list_backups() const {
-    std::vector<std::string> out;
-    if (!fs_->list_dir(join_path(app_, "backups"), &out).ok()) out.clear();
-    std::sort(out.begin(), out.end());
-    return out;
-}
-
 Error LegacyWorkspace::restore_backup(int profile, const std::string &backup_name) {
     if (!TransactionEngine::is_safe_path_component(backup_name)) {
         return make_error(ERR_INVALID_ARGUMENT, "invalid backup name");
@@ -377,11 +413,6 @@ bool LegacyWorkspace::profile_dirty(int profile) const {
     return st && st->loaded && st->session.dirty();
 }
 
-bool LegacyWorkspace::has_unsaved() const {
-    for (int p = first_profile(); p <= last_profile(); ++p) if (profile_dirty(p)) return true;
-    return false;
-}
-
 ValidationReport LegacyWorkspace::validation(int profile) const {
     ValidationReport r;
     const ProfileState *st = state(profile);
@@ -401,22 +432,6 @@ std::vector<FileChange> LegacyWorkspace::plan(int profile) const {
         out.push_back(FileChange(layout_rel_path(profile), s.current(), s.base()));
     }
     return out;
-}
-
-std::vector<FileDiffPreview> LegacyWorkspace::preview(int profile) const {
-    std::vector<FileDiffPreview> out;
-    if (!profile_dirty(profile)) return out;
-    const EditSession &s = state(profile)->session;
-    FileDiffPreview p;
-    p.rel_path = layout_rel_path(profile);
-    p.rows = diff_lines(s.base(), s.current());
-    p.changed_lines = kinesis::changed_line_count(s.base(), s.current());
-    out.push_back(p);
-    return out;
-}
-
-int LegacyWorkspace::changed_line_count(int profile) const {
-    return profile_dirty(profile) ? state(profile)->session.changed_line_count() : 0;
 }
 
 Error LegacyWorkspace::check_conflicts(int profile) const {

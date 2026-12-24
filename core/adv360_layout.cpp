@@ -246,6 +246,17 @@ std::string adv360_format_macro(const std::string &trigger,
     return out;
 }
 
+std::string adv360_entry_text(const Adv360Entry &e) {
+    if (e.kind == ADV360_ENTRY_REMAP) return adv360_format_remap(e.position, e.action);
+    if (e.kind == ADV360_ENTRY_TAPHOLD) {
+        return adv360_format_taphold(e.taphold.position, e.taphold.tap, e.taphold.ms, e.taphold.hold);
+    }
+    if (e.kind == ADV360_ENTRY_MACRO) {
+        return adv360_format_macro(e.macro.trigger, e.macro.cotrigger, e.macro.tokens);
+    }
+    return std::string();
+}
+
 bool Adv360Layout::find_layer_header(int layer, size_t *header_index) const {
     for (size_t i = 0; i < lines_.size(); ++i) {
         if (lines_[i].entry.kind == ADV360_ENTRY_HEADER && lines_[i].entry.layer == layer) {
@@ -286,8 +297,23 @@ bool Adv360Layout::find_effective_binding(int layer, const std::string &position
     return true;
 }
 
+std::vector<Adv360Macro> Adv360Layout::macros_on(int layer, const std::string &trigger) const {
+    const std::string want = ascii_lower(trigger);
+    std::vector<Adv360Macro> out;
+    int current = -1;
+    for (size_t i = 0; i < lines_.size(); ++i) {
+        const Adv360Entry &e = lines_[i].entry;
+        if (e.kind == ADV360_ENTRY_HEADER) current = e.layer;
+        if (current == layer && !e.disabled && e.kind == ADV360_ENTRY_MACRO &&
+            ascii_lower(e.macro.trigger) == want) {
+            out.push_back(e.macro);
+        }
+    }
+    return out;
+}
+
 // Every active line, so an older duplicate cannot take over (the last line wins).
-void Adv360Layout::disable_lines(const std::vector<size_t> &indexes) {
+void Adv360Layout::comment_out(const std::vector<size_t> &indexes) {
     for (size_t i = 0; i < indexes.size(); ++i) doc_.prepend_to_line_text(indexes[i], "*");
     rebuild_from_doc();
 }
@@ -398,26 +424,26 @@ Error Adv360Layout::set_macro(int layer, const std::string &trigger,
     return append_in_layer(layer, line_text);
 }
 
-Error Adv360Layout::disable_binding(int layer, const std::string &position) {
+Error Adv360Layout::reset_binding(int layer, const std::string &position) {
     if (layer < 0 || layer >= ADV360_LAYER_COUNT) {
         return make_error(ERR_INVALID_ARGUMENT, "invalid layer");
     }
     const std::vector<size_t> found = active_lines(layer, false, position, "");
     if (found.empty()) {
-        return make_error(ERR_NOT_FOUND, "no enabled binding for position", 0, position);
+        return make_error(ERR_NOT_FOUND, "no remap or tap-and-hold for position", 0, position);
     }
-    disable_lines(found);
+    comment_out(found);
     return Error();
 }
 
-Error Adv360Layout::disable_macro(int layer, const std::string &trigger,
+Error Adv360Layout::reset_macro(int layer, const std::string &trigger,
                                   const std::string &cotrigger) {
     if (layer < 0 || layer >= ADV360_LAYER_COUNT) {
         return make_error(ERR_INVALID_ARGUMENT, "invalid layer");
     }
     const std::vector<size_t> found = active_lines(layer, true, trigger, cotrigger);
-    if (found.empty()) return make_error(ERR_NOT_FOUND, "no enabled macro for trigger", 0, trigger);
-    disable_lines(found);
+    if (found.empty()) return make_error(ERR_NOT_FOUND, "no macro with these triggers", 0, trigger);
+    comment_out(found);
     return Error();
 }
 

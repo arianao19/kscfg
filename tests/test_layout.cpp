@@ -100,13 +100,13 @@ TEST(layout_set_remap_rejects_invalid_inputs) {
     CHECK_EQ_STR(layout.serialize(), "<base>\n");
 }
 
-TEST(layout_disable_binding_preserves_original_text) {
+TEST(layout_reset_binding_preserves_original_text) {
     Adv360Layout layout = Adv360Layout::parse("<base>\r\n  [a]>[b]  \r\n");
-    Error e = layout.disable_binding(0, "A");
+    Error e = layout.reset_binding(0, "A");
     CHECK(e.ok());
     CHECK_EQ_STR(layout.serialize(), "<base>\r\n*  [a]>[b]  \r\n");
     CHECK(layout.line(1).entry.disabled);
-    Error again = layout.disable_binding(0, "a");
+    Error again = layout.reset_binding(0, "a");
     CHECK(again.code == ERR_NOT_FOUND);
 }
 
@@ -183,9 +183,9 @@ TEST(layout_disabled_macro_not_counted) {
 
 TEST(layout_disable_covers_older_duplicates) {
     Adv360Layout l = Adv360Layout::parse("<base>\n[a]>[b]\n[a]>[c]\n{q}>{x}\n{q}>{y}\n");
-    CHECK(l.disable_binding(0, "a").ok());
+    CHECK(l.reset_binding(0, "a").ok());
     CHECK(!l.find_effective_binding(0, "a", 0));
-    CHECK(l.disable_macro(0, "q", "").ok());
+    CHECK(l.reset_macro(0, "q", "").ok());
     CHECK_EQ_STR(l.serialize(), "<base>\n*[a]>[b]\n*[a]>[c]\n*{q}>{x}\n*{q}>{y}\n");
 }
 

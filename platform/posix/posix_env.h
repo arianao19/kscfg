@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "error.h"
-#include "../volume.h"
+#include "volume.h"
 
 namespace kinesis {
 

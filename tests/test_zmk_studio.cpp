@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "app/tui_zmk.h"
 #include "protobuf_wire.h"
 #include "zmk_edit.h"
 #include "zmk_studio.h"
@@ -436,4 +437,72 @@ TEST(zmk_write_binding_saves_only_what_the_keyboard_took) {
     queue_edit(&moved, false, wanted, wanted);
     CHECK(zmk_write_binding(&moved_rpc, 7, 0, old, wanted).code == ERR_CONFLICT);
     CHECK(moved.writes.size() == 2);
+}
+
+TEST(zmk_tui_changes_a_key_only_after_yes) {
+    ZmkBinding old; // behavior 0: unknown to the list, shown as a number
+    ZmkBinding wanted;
+    wanted.behavior_id = 1;
+    wanted.param1 = 0x70005;
+    FakeZmkTransport t;
+    ZmkRpc rpc(&t);
+    t.queue_response(1, 3, core_device_info_payload("Adv360 Pro", "s"));
+    t.queue_response(2, 5, one_key_keymap(old));
+    std::string id;
+    pb_write_varint(&id, 1);
+    std::string list;
+    pb_write_bytes(&list, 1, id);
+    std::string response;
+    pb_write_message(&response, 1, list);
+    t.queue_response(3, 4, response);
+    std::string value;
+    pb_write_message(&value, 5, ""); // a HID usage
+    std::string set;
+    pb_write_message(&set, 1, value);
+    std::string details;
+    pb_write_uint(&details, 1, 1);
+    pb_write_string(&details, 2, "Key Press");
+    pb_write_message(&details, 3, set);
+    response.clear();
+    pb_write_message(&response, 2, details);
+    t.queue_response(4, 4, response);
+    ZmkTui tui(&rpc);
+    CHECK(tui.init().ok());
+    CHECK(tui.render_lines(24, 80)[0].find("Adv360 Pro") != std::string::npos);
+
+    const TuiKey enter = TuiKey::special(TuiKey::ENTER);
+    tui.handle_key(enter, "");
+    tui.handle_key(TuiKey::character('z'), ""); // no function has a z
+    tui.handle_key(enter, "");
+    tui.handle_key(TuiKey::special(TuiKey::BACKSPACE), "");
+    tui.handle_key(enter, "");
+    tui.handle_key(TuiKey::character('?'), "");
+    tui.handle_key(enter, "");
+    CHECK(tui.status().find("error") == 0); // not a key; asked again, nothing sent
+    CHECK(t.writes.size() == 4);
+    tui.handle_key(TuiKey::character('b'), "");
+    t.queue_response(5, 5, flag_response(3, true));
+    tui.handle_key(enter, "");
+    std::string screen;
+    std::vector<std::string> lines = tui.render_lines(24, 80);
+    for (size_t i = 0; i < lines.size(); ++i) screen += lines[i] + "\n";
+    CHECK(screen.find("+ Key Press b\n") != std::string::npos);
+    CHECK(screen.find("unsaved changes") != std::string::npos);
+    tui.handle_key(enter, ""); // Enter is not a yes
+    CHECK(t.writes.size() == 5);
+
+    t.queue_response(6, 5, flag_response(3, true));
+    t.queue_response(7, 5, one_key_keymap(old));
+    t.queue_response(8, 5, flag_response(2, false));
+    t.queue_response(9, 5, one_key_keymap(wanted));
+    std::string saved;
+    pb_write_message(&saved, 4, flag_response(1, true));
+    t.queue_response(10, 5, saved);
+    t.queue_response(11, 5, one_key_keymap(wanted));
+    tui.handle_key(TuiKey::character('y'), "");
+    CHECK(tui.status() == std::string("saved in the keyboard and read back"));
+    CHECK(tui.render_lines(24, 80)[1].find("Key Press b") != std::string::npos);
+    CHECK(!tui.quit());
+    tui.handle_key(TuiKey::character('q'), "");
+    CHECK(tui.quit());
 }

@@ -38,11 +38,11 @@ and [`docs/build/toolchains.md`](docs/build/toolchains.md). Design decisions:
 ## Programs
 
 - `kscfg-cli`: `devices`, `inspect`, `view`, `validate`, and edits (`set-remap`,
-  `set-taphold`, `set-macro`, `disable`, `set-led`, `preset`, `restore`) with `--dry-run` and
+  `set-taphold`, `set-macro`, `disable`, `reset`, `set-led`, `preset`, `restore`) with `--dry-run` and
   `--yes`. Add `--model ID` for models other than the Advantage 360; Savant Elite2 uses
   `set-pedal`. See `kscfg-cli --help`.
-- `kscfg-tui`: terminal interface for the Advantage 360 (POSIX terminals and the Windows
-  console, XP and later).
+- `kscfg-tui`: terminal interface for all models and for ZMK Studio keyboards (`--device`), on
+  POSIX terminals and the Windows console, XP and later.
 - `kscfg-gui`: FLTK window for all models, drawn on the keyboard images from the official app.
   Remap, tap-and-hold, macros, pedals, backups, undo/redo, validation and write. LEDs, presets
   and export/import are Advantage 360 only. Lighting for the Edge RGB and TKO cannot be edited.
@@ -56,7 +56,7 @@ The core is C++03 and needs only a compiler and GNU make (`gmake` on FreeBSD and
 ```sh
 make check          # unit tests
 make cli check-cli  # CLI and its smoke tests
-make tui            # terminal interface
+make tui check-tui  # terminal interface and its smoke test (needs python3)
 make gui            # macOS only; run scripts/fetch-fltk.sh 1.4.5 first
 make fuzz           # fuzz driver with ASan/UBSan
 ```

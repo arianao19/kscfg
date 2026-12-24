@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#ifndef KINESIS_PLATFORM_VOLUME_H
-#define KINESIS_PLATFORM_VOLUME_H
+#ifndef KINESIS_VOLUME_H
+#define KINESIS_VOLUME_H
 
 #include <string>
 

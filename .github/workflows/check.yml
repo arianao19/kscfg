@@ -14,7 +14,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update -qq && sudo apt-get install -y -qq libdbus-1-dev
       - run: make check cli tui
-      - run: make check-cli
+      - run: make check-cli check-tui
       - run: make fuzz
   windows:
     runs-on: windows-latest
@@ -27,6 +27,8 @@ jobs:
           mkdir -p build
           g++ -std=c++03 -O1 -Wall -Wextra -fno-exceptions -fno-rtti -I. -Icore app/cli_main.cpp \
             core/*.cpp platform/win32/*.cpp -static -lsetupapi -ladvapi32 -o build/kscfg-cli.exe
+          g++ -std=c++03 -O1 -Wall -Wextra -Werror -fno-exceptions -fno-rtti -I. -Icore $(ls app/tui_*.cpp | grep -v posix) \
+            core/*.cpp platform/win32/*.cpp -static -lsetupapi -ladvapi32 -o build/kscfg-tui.exe
       - run: sh tests/cli_smoke.sh
       - run: build/kscfg-cli.exe zmk-ports
       - run: sh tests/win32/ble_smoke.sh

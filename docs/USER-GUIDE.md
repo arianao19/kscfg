@@ -57,18 +57,39 @@ and checksums.
   --layer base --position a --action b --yes
 ```
 
-Other commands: `set-taphold`, `set-macro`, `disable`, `disable-macro`, `set-led`,
+Other commands: `set-taphold`, `set-macro`, `disable`, `reset`, `disable-macro`, `set-led`,
 `presets`, `preset`, `backups`, `restore`, `export`, `import`, `eject`. `set-setting` always
 refuses: settings.txt is read-only, change the profile or lock on the keyboard instead.
 Unknown options are refused, and `--dry-run` only works with commands that edit.
 Run `./build/kscfg-cli --help`.
 
+## The same words everywhere
+
+The CLI, TUI and GUI call the same code, on every model and system:
+
+| | CLI | TUI | GUI |
+|---|---|---|---|
+| The key does nothing (`[key]>[null]`) | `disable` | `x` | Disable key |
+| Back to the default | `reset` | `d` | Reset key |
+| Remove a macro | `disable-macro` | `M` | Remove macro |
+| Eject the v-Drive after a write | `eject` | `e` | Eject |
+
+Until December 2026 `disable` on the Advantage 360 did what `reset` does now; change scripts that
+relied on it. On the Advantage 360 a reset or removed line stays in the file as a `*` comment; on the
+other models it goes away, as in their official apps. A Savant Elite2 pedal has no default, so
+both leave it unassigned (`[pedal]>`). A ZMK key is disabled by giving it the function `None`.
+
 ## TUI quick start
 
-`./build/kscfg-tui [--source DIR]`: keyboard-first: arrows/j/k select key, p/P or Left/Right
-profile (0 factory read-only..9), Tab/1-5 layer, Enter searchable action picker, x disable,
-t/m/i/g tap-hold/macro/LED/settings prompts, `/` jump, c presets, b backups, E/I export/import,
-u/r undo/redo (layout and LED), w review/confirm/write (j/k scroll the diff), f reload from disk, v validation, ? help, q quit.
+`./build/kscfg-tui [--source DIR] [--model ID]`: every SmartSet model. Without `--source` it opens the
+first v-Drive it finds. Keyboard-first: arrows/j/k select key, p/P or Left/Right profile, Tab/1-5
+layer, Enter searchable action picker, `d` default, `x` disable, t tap-and-hold, m/M set/remove macro,
+`/` jump, b backups, u/r undo/redo, w review/confirm/write (j/k scroll the diff), e eject, f reload
+from disk, v validation, ? help, q quit. Advantage 360 only: i LED, g settings, c presets, E/I
+export/import, profile 0 (factory, read-only).
+
+`./build/kscfg-tui --device PATH|ble:ID`: a ZMK Studio keyboard (`kscfg-cli zmk-ports` lists them).
+Enter changes the selected key; the change is shown, confirmed, saved in the keyboard and read back.
 Works on POSIX terminals (termios/ANSI) and Windows XP+ consoles (Win32 console API).
 
 ## GUI quick start
@@ -76,9 +97,9 @@ Works on POSIX terminals (termios/ANSI) and Windows XP+ consoles (Win32 console 
 `./build/kscfg-gui [--source DIR]`: Open/Scan, Model/profile/layer selectors, the official
 SmartSet keyboard artwork with each key's current action drawn on it (click a key to select it;
 green text = custom, grey = not programmable) and a key list, searchable action catalogue,
-Assign / Reset key, tap-hold/macro/LED/settings editors, presets, backup restore as draft,
+Assign / Reset key / Disable key, tap-hold/macro/LED/settings editors, presets, backup restore as draft,
 export/import, undo/redo, validation,
-Write (review/confirm with progress/cancel and post-write verification view). Keyboard
+Write (review/confirm with progress/cancel, then the result with an Eject button). Keyboard
 shortcuts: Ctrl+O Open, Ctrl+R Scan, Ctrl+F Find key, Ctrl+Z/Y Undo/Redo, Ctrl+S Write review,
 F5 Validate, F1 About/help, F2 Presets, F3 Backups, Ctrl+E/I Export/Import. Tab/Shift+Tab move
 focus, Enter/Space activate, Esc closes dialogs. Review shows files, line diff, expected backup
@@ -103,8 +124,6 @@ Advantage2, Freestyle Pro/Edge/Edge RGB, TKO and Savant Elite2 use the official 
   layout.
 - Advantage2 keypad keys such as `menu`, `play`, `kp0`..`kp9` are written without `kp-`, as
   the official app does.
-- Reset key removes the key's lines, so it goes back to its default. `disable` in the CLI
-  remaps the key to `null`. Both match the official apps, which have no commented-out lines.
 - Macros: speed comes first (`s1`..`s9` then repeat `x1`..`x9` on Freestyle/TKO, `speed1`..
   `speed9` on Advantage2), then keys with optional `-`/`+` and delays `d001`..`d999` or `dran`.
   Modifier keys cannot trigger a macro. `{ }` (press/release marker) can be typed as is.
@@ -117,11 +136,10 @@ Advantage2, Freestyle Pro/Edge/Edge RGB, TKO and Savant Elite2 use the official 
 - Advantage2 opens the file named in `active/state.txt`; the name must contain `qwerty` or
   `dvorak`, as in the official app.
 - A backup can only be restored to the model and profile it was taken from.
-- Savant Elite2: Assign sets one action; Macro sets several (`-lctrl,c,+lctrl`); Reset key
-  leaves the pedal unassigned (`[pedal]>`).
+- Savant Elite2: Assign sets one action; Macro sets several (`-lctrl,c,+lctrl`).
 - CLI: add `--model ID`, e.g. `kscfg-cli set-remap --model tko --source DIR --layer fn
   --position mute --action vol- --dry-run`.
-- Not yet: lighting editing (Edge RGB/TKO), creating macro co-triggers, the TUI.
+- Not yet: lighting editing (Edge RGB/TKO), creating or removing macros with co-triggers.
 - Not yet tested on these keyboards by the project. Keep the backup until you have checked the
   keys; restore it from Backups if something is wrong.
 

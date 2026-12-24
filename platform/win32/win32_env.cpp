@@ -94,7 +94,11 @@ Error win32_list_volumes(std::vector<VolumeInfo> *out) {
 }
 
 Error win32_eject_volume(const std::string &mount_path) {
-    if (mount_path.size() < 2) return make_error(ERR_INVALID_ARGUMENT, "invalid drive path");
+    // Only a drive root ("E:", "E:\\"), never the drive that merely holds this folder.
+    if (mount_path.size() < 2 || mount_path[1] != ':' ||
+        mount_path.find_first_not_of("/\\", 2) != std::string::npos) {
+        return make_error(ERR_INVALID_ARGUMENT, "not a mounted volume", 0, mount_path);
+    }
     const std::string drive = mount_path.substr(0, 2);
     const std::wstring device = L"\\\\.\\" + std::wstring(drive.begin(), drive.end());
     HANDLE h = CreateFileW(device.c_str(), GENERIC_READ | GENERIC_WRITE,
@@ -102,11 +106,16 @@ Error win32_eject_volume(const std::string &mount_path) {
     if (h == INVALID_HANDLE_VALUE) {
         return win32_error_simple(GetLastError(), "open volume failed", mount_path);
     }
+    // The lock fails while a program still has a file open; the dismount flushes the volume.
     DWORD returned = 0;
-    const BOOL ok = DeviceIoControl(h, IOCTL_STORAGE_EJECT_MEDIA, 0, 0, 0, 0, &returned, 0);
+    const BOOL ok = DeviceIoControl(h, FSCTL_LOCK_VOLUME, 0, 0, 0, 0, &returned, 0) &&
+                    DeviceIoControl(h, FSCTL_DISMOUNT_VOLUME, 0, 0, 0, 0, &returned, 0) &&
+                    DeviceIoControl(h, IOCTL_STORAGE_EJECT_MEDIA, 0, 0, 0, 0, &returned, 0);
     const DWORD err = ok ? 0 : GetLastError();
     CloseHandle(h);
-    if (!ok) return win32_error_simple(err, "eject failed", mount_path);
+    if (!ok) {
+        return win32_error_simple(err, "eject failed; close programs using the drive", mount_path);
+    }
     return Error();
 }
 
